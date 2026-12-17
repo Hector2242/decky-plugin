@@ -21,7 +21,11 @@ export function assetUrl(name: string): string | undefined {
 /** Loads a stored file (see main.py import_asset); resolves to its data URL. */
 export function loadAsset(name: string): Promise<string> {
   const done = assetUrl(name);
-  if (done !== undefined) return Promise.resolve(done);
+  if (done !== undefined) {
+    // Used again: the last to drop out, so the files in use outlive old ones.
+    if (loaded.delete(name)) loaded.set(name, done);
+    return Promise.resolve(done);
+  }
   let request = pending.get(name);
   if (!request) {
     request = getAsset(name)

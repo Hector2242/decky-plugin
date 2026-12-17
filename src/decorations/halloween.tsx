@@ -12,8 +12,10 @@ import type {Theme} from './index';
 import {
   type Limb,
   type Twinkle,
+  blink,
   columnClip,
   drawLimbs,
+  flap,
   gridSprite,
   pixel,
   rowsSprite,
@@ -154,25 +156,29 @@ const HALO = gridSprite(
   {from: -3, scale: SCALE},
 );
 
-// Bare tree growing up the left edge, its crown reaching about a third of the
-// way across. A flat limb is as thick as it is tall, a steep one as it is
-// wide.
+// Bare tree standing left of the icon, rooted behind the spruces, its crown
+// reaching about a third of the way across. It keeps clear of the card's
+// corner: jammed into it, with a trunk that stopped halfway down, it read as
+// a branch coming out of the sky. A flat limb is as thick as it is tall, a
+// steep one as it is wide.
 const TREE_LIMBS: Limb[] = [
-  [1, 41, 2, 22, 5],
-  [2, 22, 3, 8, 4],
-  [2, 8, 16, 4, 4],
-  [16, 4, 30, 5, 3],
-  [30, 5, 44, 3, 2],
-  [44, 3, 56, 6, 1],
-  [56, 6, 64, 4, 1],
-  [16, 4, 22, 12, 2],
-  [22, 12, 30, 16, 1],
-  [30, 5, 34, 11, 1],
-  [44, 3, 48, 0, 1],
-  [8, 6, 11, 0, 1],
-  [24, 4, 27, 0, 1],
-  [38, 4, 41, 9, 1],
-  [50, 5, 54, 10, 1],
+  [5, 80, 5, 62, 7],
+  [6, 62, 6, 43, 6],
+  [6, 43, 7, 24, 5],
+  [7, 24, 8, 10, 4],
+  [7, 10, 21, 6, 4],
+  [21, 6, 35, 7, 3],
+  [35, 7, 49, 5, 2],
+  [49, 5, 61, 8, 1],
+  [61, 8, 69, 6, 1],
+  [21, 6, 27, 14, 2],
+  [27, 14, 35, 18, 1],
+  [35, 7, 39, 13, 1],
+  [49, 5, 53, 2, 1],
+  [13, 8, 16, 2, 1],
+  [29, 6, 32, 2, 1],
+  [43, 6, 46, 11, 1],
+  [55, 7, 59, 12, 1],
 ];
 
 function drawTree(): {sprite: string; cells: Set<string>} {
@@ -594,11 +600,10 @@ function css(): MotionParts {
   const bobs = GHOSTS.map(
     ({bob}, i) => `
       .ac-px-ghost-${i + 1} {
-        animation: ac-px-bob ${bob[0]}s steps(1, end) ${bob[1]}s infinite;
+        animation: ac-px-bob ${bob[0]}s ease-in-out ${bob[1]}s infinite;
       }`,
   );
-  // A straight line from just off one edge to just off the other, one step per
-  // pixel.
+  // A straight glide from just off one edge to just off the other.
   const crossings = BATS.map(({size, x, direction, cross}, i) => {
     const width = BAT_WIDTH[size];
     const [from, to] =
@@ -609,7 +614,7 @@ function css(): MotionParts {
         to   { translate: ${to}px 0; }
       }
       .ac-px-bat-${i + 1} {
-        animation: ac-px-cross-${i + 1} ${cross[0]}s steps(${WIDTH + width}, end) ${cross[1]}s infinite;
+        animation: ac-px-cross-${i + 1} ${cross[0]}s linear ${cross[1]}s infinite;
       }`;
   });
   const sprites =
@@ -632,11 +637,11 @@ function css(): MotionParts {
       .ac-px-stars { box-shadow: ${STARS.still}; }
       .ac-px-stars-a {
         box-shadow: ${STARS.blinkA};
-        animation: ac-px-blink 2.8s steps(1, end) infinite;
+        animation: ${blink(2.8)};
       }
       .ac-px-stars-b {
         box-shadow: ${STARS.blinkB};
-        animation: ac-px-blink 2.8s steps(1, end) -1.4s infinite;
+        animation: ${blink(2.8, '-1.4s')};
       }
       .ac-px-more-1 { left: ${WIDTH}px; }
       .ac-px-more-2 { left: ${WIDTH * 2}px; }
@@ -699,10 +704,10 @@ function css(): MotionParts {
       .ac-px-bat-small .ac-px-bat-a { box-shadow: ${BAT_SMALL[0]}; }
       .ac-px-bat-small .ac-px-bat-b { box-shadow: ${BAT_SMALL[1]}; }
       .ac-px-bat-a {
-        animation: ac-px-flap 0.5s steps(1, end) var(--ac-px-d) infinite;
+        animation: ${flap(0.5, 'var(--ac-px-d)')};
       }
       .ac-px-bat-b {
-        animation: ac-px-flap 0.5s steps(1, end) calc(var(--ac-px-d) - 0.25s) infinite;
+        animation: ${flap(0.5, 'calc(var(--ac-px-d) - 0.25s)')};
       }
       .ac-px-stones-back {
         bottom: ${STONE_ROWS + BACK_RAISE}px;
@@ -725,7 +730,7 @@ function css(): MotionParts {
       .ac-px-tips { bottom: ${GRASS_ROWS}px; box-shadow: ${GRASS.tips}; }
       ${TEXT}`,
     full: `
-      @keyframes ac-px-bob { 50% { translate: 0 -1px; } }
+      @keyframes ac-px-bob { 50% { translate: 0 -2px; } }
       ${bobs.join('\n')}
       ${crossings.join('\n')}`,
     reduced: '',

@@ -8,16 +8,32 @@ import {
   ErrorBoundary,
   Navigation,
   afterPatch,
+  beforePatch,
   callOriginal,
   findClassModule,
   replacePatch,
 } from '@decky/ui';
-import {createElement} from 'react';
+import {
+  Component,
+  type ComponentType,
+  type ReactNode,
+  createElement,
+} from 'react';
 
 import {assetUrl} from './assets';
 import {ensureMainWindowCss, mainDocument} from './main_window';
-import {type ToastPosition, getCurrentSettings} from './settings';
-import {type ToastAchievement, type ToastEdge, AchievementToast} from './toast';
+import {PLATINUM_MIN_MS, PLATINUM_SETTLED_MS} from './platinum';
+import {
+  type ToastPosition,
+  celebratesPlatinum,
+  getCurrentSettings,
+} from './settings';
+import {
+  type ToastAchievement,
+  type ToastEdge,
+  AchievementToast,
+  rarityTier,
+} from './toast';
 
 // EClientNotificationType.Achievement
 const ACHIEVEMENT_TYPE = 5;
@@ -46,6 +62,12 @@ interface NotificationStore {
     updateKind: number,
   ) => void;
   PopNextToastNotification?: (appId: number) => unknown;
+  /** Steam's own "show a toast for this notification?", asked before queueing. */
+  BShowToast?: (target: unknown, toast: unknown) => unknown;
+  /** Tells the toast host that the head of the queue changed. */
+  DispatchNextToast?: () => void;
+  /** Toasts waiting their turn in Game Mode; the host shows one at a time. */
+  m_rgNotificationToasts?: PoppedToast[];
   PlayNotificationSound?: (toast: unknown) => void;
   /** The sound Steam would play for a toast, or a falsy value for none. */
   ChooseSound?: (target: unknown, toast: unknown) => unknown;
@@ -54,6 +76,7 @@ interface NotificationStore {
 
 interface ToastNotification {
   notificationID?: number;
+  nToastDurationMS?: number;
   decky?: boolean;
   data?: unknown;
 }
@@ -76,6 +99,11 @@ interface PoppedToast {
   nToastDurationMS?: number;
   notificationID?: number;
   data?: unknown;
+  /**
+   * Set on some client toasts: the host then shows the toast until this
+   * returns true and never reads its duration.
+   */
+  fnNotificationResolved?: () => boolean;
 }
 
 interface AchievementList {
@@ -115,6 +143,8 @@ const steamGlobals = globalThis as typeof globalThis & {
 const takeScreenshot = callable<[name: string], string>('take_screenshot');
 // By then every entrance has settled, so the pop-up is fully on screen.
 const SCREENSHOT_DELAY_MS = 1500;
+// The platinum celebration is photographed once its card has settled.
+const PLATINUM_SCREENSHOT_DELAY_MS = PLATINUM_SETTLED_MS + 400;
 // The unlock last photographed: a toast can render again.
 let lastScreenshot: number | string | undefined;
 
@@ -133,20 +163,91 @@ function screenshotUnlock(achievement: ToastAchievement, key: number | string) {
     return;
   }
   lastScreenshot = key;
-  let game: string | undefined;
-  try {
-    game = steamGlobals.appStore?.GetAppOverviewByAppID?.(
-      achievement.appId,
-    )?.display_name;
-  } catch {
-    game = undefined;
-  }
+  const game = gameName(achievement.appId);
   const name = game ? `${game} - ${achievement.name}` : achievement.name;
-  setTimeout(() => {
-    takeScreenshot(name).catch((error: unknown) => {
-      console.warn('[AchievementCustomizer] screenshot failed', error);
-    });
-  }, SCREENSHOT_DELAY_MS);
+  setTimeout(
+    () => {
+      takeScreenshot(name).catch((error: unknown) => {
+        console.warn('[AchievementCustomizer] screenshot failed', error);
+      });
+    },
+    celebratesPlatinum(getCurrentSettings(), achievement)
+      ? PLATINUM_SCREENSHOT_DELAY_MS
+      : SCREENSHOT_DELAY_MS,
+  );
+}
+
+/** The game's name as Steam's library shows it, if it knows the app. */
+function gameName(appId: number): string | undefined {
+  try {
+    return (
+      steamGlobals.appStore?.GetAppOverviewByAppID?.(appId)?.display_name ||
+      undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+const logEvent = callable<[line: string], void>('log_event');
+
+/**
+ * Writes one stage of an achievement toast's life to the plugin's log
+ * (received, popped, rendered, shown, revealed, closed, or why not), so a
+ * toast that went wrong shows where it did.
+ */
+function trace(id: number | string | undefined, stage: string): void {
+  logEvent(`#${id ?? '?'} ${stage}`).catch(() => {});
+}
+
+/** What an achievement toast is about: an unlock or progress, and of what. */
+interface Subject {
+  unlock: boolean;
+  key: string;
+}
+
+// The achievement toast Steam's host has on screen, from its pop until it is
+// taken down.
+interface Showing {
+  toast: PoppedToast;
+  subject: Subject;
+  /** When it was popped, then when its window showed (performance.now()). */
+  since: number;
+  /** The host's own dismiss, as it hands it to the renderer. */
+  dismiss?: () => void;
+  root?: HTMLElement;
+  leaving?: boolean;
+  /** Its reveal finished (the trophy covers the icon). */
+  revealed?: boolean;
+}
+let showing: Showing | undefined;
+// The toast whose render was last written to the log: a toast renders often.
+let lastRendered: number | string | undefined;
+
+function subjectOf(toast: PoppedToast | undefined): Subject | null {
+  if (!toast || toast.eType !== ACHIEVEMENT_TYPE || toast.decky) return null;
+  const achievement = readAchievement(toast.data);
+  if (!achievement) return null;
+  // Without an id two toasts cannot be told to be about one achievement.
+  const key = achievement.id
+    ? `${achievement.appId}:${achievement.id}`
+    : `#${toast.notificationID}`;
+  return {unlock: achievement.achieved, key};
+}
+
+// Past its display time by this much, a toast is no longer on screen.
+const STALE_MS = 2000;
+
+/**
+ * The achievement toast on screen, if it still is: one whose window never
+ * showed is never taken down, so its record is dropped once its time is up.
+ */
+function onScreenNow(): Showing | undefined {
+  const lived = showing ? performance.now() - showing.since : 0;
+  if (showing && lived > (showing.toast.nToastDurationMS ?? 0) + STALE_MS) {
+    showing = undefined;
+  }
+  return showing;
 }
 
 // Each running game's locked achievement ids (Steam's strID, which is also
@@ -262,6 +363,38 @@ export function closeEditor(): void {
   Navigation.NavigateBack();
 }
 
+interface GuardProps {
+  id: number | string;
+  original: ComponentType<ToastRenderProps>;
+  renderProps: ToastRenderProps;
+  children?: ReactNode;
+}
+
+/**
+ * Catches an error thrown while the toast renders and shows Steam's own toast
+ * in its place (a Valve boundary would show its error panel or nothing).
+ */
+class ToastGuard extends Component<GuardProps, {failed: boolean}> {
+  override state = {failed: false};
+
+  static getDerivedStateFromError(): {failed: boolean} {
+    return {failed: true};
+  }
+
+  override componentDidCatch(error: unknown): void {
+    console.warn('[AchievementCustomizer] toast render failed', error);
+    trace(
+      this.props.id,
+      `error rendering, Steam's toast shown: ${String(error)}`,
+    );
+  }
+
+  override render(): ReactNode {
+    const {original, renderProps, children} = this.props;
+    return this.state.failed ? createElement(original, renderProps) : children;
+  }
+}
+
 /**
  * Renders achievement popups with AchievementToast and hands every other toast
  * back to Steam. Returns the uninstaller.
@@ -277,34 +410,126 @@ export function installToastRenderPatch(): () => void {
     );
     return () => {};
   }
-  const patch = replacePatch(host, 'component', (args: unknown[]) => {
+  const render = (args: unknown[]) => {
     // Valve's renderer receives its props as the only argument.
     const props = args[0] as ToastRenderProps | undefined;
     if (!props || props.location !== POPUP_LOCATION) return callOriginal;
     const achievement = achievementFromProps(props);
     if (!achievement) return callOriginal;
-    ensureMainWindowCss(getCurrentSettings());
+    const current = getCurrentSettings();
+    try {
+      ensureMainWindowCss(current);
+    } catch (error) {
+      // Nothing thrown here may reach Steam's renderer: the toast still shows,
+      // in the window as it is.
+      console.warn('[AchievementCustomizer] window CSS failed', error);
+    }
+    const notification = props.group?.notifications?.[0];
+    const onScreen =
+      showing && showing.toast.notificationID === notification?.notificationID
+        ? showing
+        : undefined;
+    if (onScreen) {
+      // An unlock that came in before this progress toast first rendered
+      // could not move it aside yet.
+      if (!onScreen.dismiss && !onScreen.subject.unlock) {
+        queueMicrotask(makeWay);
+      }
+      onScreen.dismiss = props.onDismiss;
+    }
+    // The reveal is centred in the time this toast is really shown: timed by
+    // the setting alone, one that Steam shows for less would leave first.
+    const shown = notification?.nToastDurationMS;
+    const settings =
+      typeof shown === 'number' && shown > 0 && shown !== current.duration
+        ? {...current, duration: shown}
+        : current;
     // Keyed per notification so a follow-up toast remounts and replays its
     // entrance.
-    const key =
-      props.group?.notifications?.[0]?.notificationID ?? achievement.id;
+    const key = notification?.notificationID ?? achievement.id;
+    if (key !== lastRendered) {
+      lastRendered = key;
+      const tier = rarityTier(achievement, settings.rarityEffects);
+      const trophy = tier === 'none' ? '' : settings.trophyImages[tier];
+      // An imported file that has not loaded would show the built-in instead.
+      const loaded = (name: string): string =>
+        !name ? 'built-in' : assetUrl(name) ? 'custom' : 'custom, not loaded';
+      trace(
+        key,
+        `rendered ${achievement.achieved ? tier : `progress (${tier})`}, reveal ${settings.trophyReveal}, glow ${settings.tierGlow}, preset ${settings.preset}, ${settings.position}, ${settings.duration} ms, trophy ${loaded(trophy)}, sound ${loaded(settings.customSound)}`,
+      );
+    }
+    // What the log should see of this toast: the reveal ends in the trophy
+    // (platinum's celebration reports none).
+    const tierNow = rarityTier(achievement, settings.rarityEffects);
+    const expectsReveal =
+      achievement.achieved &&
+      tierNow !== 'none' &&
+      tierNow !== 'platinum' &&
+      settings.trophyReveal !== 'off' &&
+      settings.trophyReveal !== 'trophy';
     return createElement(
       ErrorBoundary,
       {key},
-      createElement(AchievementToast, {
-        achievement,
-        settings: getCurrentSettings(),
-        mode: 'live',
-        edgeOf: readToastEdge,
-        onActivate: () => {
-          openAchievements(achievement.appId);
-          props.onDismiss?.();
+      createElement(
+        ToastGuard,
+        {
+          id: key,
+          original: patch.original as ComponentType<ToastRenderProps>,
+          renderProps: props,
         },
-        onShown: () => {
-          screenshotUnlock(achievement, key);
-        },
-      }),
+        createElement(AchievementToast, {
+          achievement,
+          settings,
+          mode: 'live',
+          edgeOf: readToastEdge,
+          onActivate: () => {
+            openAchievements(achievement.appId);
+            props.onDismiss?.();
+          },
+          onStage: (stage, root) => {
+            const mine = showing?.toast.notificationID === key ? showing : null;
+            if (stage === 'shown') {
+              trace(key, 'shown');
+              screenshotUnlock(achievement, key);
+              if (mine) {
+                mine.root = root;
+                mine.since = performance.now();
+              }
+              return;
+            }
+            const lived = mine
+              ? ` after ${Math.round(performance.now() - mine.since)} ms`
+              : '';
+            if (stage === 'revealed') {
+              if (mine) mine.revealed = true;
+              trace(key, `revealed${lived}`);
+              return;
+            }
+            const why = mine?.leaving
+              ? ', interrupted'
+              : mine && expectsReveal && !mine.revealed
+                ? ', no reveal reported'
+                : '';
+            trace(key, `${stage}${lived}${why}`);
+            if (mine) showing = undefined;
+          },
+        }),
+      ),
     );
+  };
+  const patch = replacePatch(host, 'component', (args: unknown[]) => {
+    try {
+      return render(args);
+    } catch (error: unknown) {
+      // Steam's own toast is better than none.
+      console.warn('[AchievementCustomizer] toast render failed', error);
+      trace(
+        undefined,
+        `error rendering, Steam's toast shown: ${String(error)}`,
+      );
+      return callOriginal;
+    }
   });
   return () => {
     patch.unpatch();
@@ -333,12 +558,253 @@ export function installDurationPatch(): () => void {
       const toast = popped as PoppedToast | undefined;
       if (toast && toast.eType === ACHIEVEMENT_TYPE && !toast.decky) {
         toast.nToastDurationMS = getCurrentSettings().duration;
+        if (toast.fnNotificationResolved) {
+          // Left in, Steam would take the toast down whenever its client
+          // says so: before the reveal, or with no exit.
+          toast.fnNotificationResolved = undefined;
+          trace(
+            toast.notificationID,
+            'Steam would end this toast itself: shown for the Display Duration instead',
+          );
+        }
       }
       return popped;
     },
   );
   return () => {
     patch.unpatch();
+  };
+}
+
+/**
+ * The queue policy: an unlock never waits behind progress. Among the
+ * achievement toasts waiting in Steam's queue the unlocks go first, in the
+ * order they came, and progress follows; progress for an achievement whose
+ * unlock is waiting or on screen is out of date and is dropped. Toasts of
+ * other kinds keep their places. Returns the ids of the dropped toasts.
+ */
+function prioritizeUnlocks(store: NotificationStore): number[] {
+  const queue = store.m_rgNotificationToasts;
+  if (!Array.isArray(queue) || queue.length === 0) return [];
+  const subjects = queue.map(subjectOf);
+  const unlocked = new Set<string>();
+  const shown = onScreenNow();
+  if (shown?.subject.unlock) unlocked.add(shown.subject.key);
+  for (const subject of subjects) {
+    if (subject?.unlock) unlocked.add(subject.key);
+  }
+  const unlocks: PoppedToast[] = [];
+  const progress: PoppedToast[] = [];
+  const dropped: number[] = [];
+  queue.forEach((toast, index) => {
+    const subject = subjects[index];
+    if (!subject) return;
+    if (subject.unlock) {
+      unlocks.push(toast);
+    } else if (unlocked.has(subject.key)) {
+      dropped.push(toast.notificationID ?? -1);
+    } else {
+      progress.push(toast);
+    }
+  });
+  // Each achievement toast's place is refilled in the new order; the places
+  // of dropped ones close up.
+  const ordered = [...unlocks, ...progress];
+  const next = queue.flatMap((toast, index) =>
+    subjects[index] ? ordered.splice(0, 1) : [toast],
+  );
+  if (next.every((toast, index) => toast === queue[index]) && !dropped.length) {
+    return dropped;
+  }
+  const head = queue[0];
+  queue.splice(0, queue.length, ...next);
+  if (queue[0] !== head) store.DispatchNextToast?.();
+  return dropped;
+}
+
+// How long the progress toast on screen takes to fade for a waiting unlock.
+const MAKE_WAY_MS = 180;
+// A progress toast that was up for less than this has not been read yet.
+const PROGRESS_READ_MS = 2500;
+// Progress toasts put back after an unlock: Steam's host plays a toast's sound
+// each time it mounts, and this one was heard on its first showing.
+const returned = new Set<number>();
+const MAX_RETURNED = 32;
+// The fade-out of makeWay, between its start and the dismiss.
+let makingWay: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Takes the progress toast on screen down for an unlock that is waiting: it
+ * fades out and Steam's host shows the unlock next, instead of after the
+ * progress toast's whole display time. Progress for another achievement that
+ * was up for less than PROGRESS_READ_MS comes back after the unlocks; any
+ * other has been read, or is out of date, and is done.
+ */
+function makeWay(): void {
+  const store = steamGlobals.NotificationStore;
+  const queue = store?.m_rgNotificationToasts;
+  const current = onScreenNow();
+  if (!store || !Array.isArray(queue) || !current?.dismiss) return;
+  if (current.subject.unlock || current.leaving) return;
+  const seen = Math.round(performance.now() - current.since);
+  const waiting = queue
+    .map(subjectOf)
+    .filter((subject) => subject?.unlock)
+    .map((subject) => subject?.key);
+  if (waiting.length === 0) return;
+  current.leaving = true;
+  const outOfDate = waiting.includes(current.subject.key);
+  const comesBack = !outOfDate && seen < PROGRESS_READ_MS;
+  if (comesBack) {
+    queue.unshift(current.toast);
+    // Only a toast whose window showed it has been heard: one put back
+    // earlier still has its first showing, and its sound, to come.
+    if (current.root && current.toast.notificationID !== undefined) {
+      returned.add(current.toast.notificationID);
+      if (returned.size > MAX_RETURNED) {
+        returned.delete(returned.values().next().value as number);
+      }
+    }
+    prioritizeUnlocks(store);
+  }
+  let outcome = 'done';
+  if (outOfDate) outcome = 'out of date';
+  if (comesBack) outcome = 'comes back after it';
+  trace(
+    current.toast.notificationID,
+    `made way for an unlock after ${seen} ms, ${outcome}`,
+  );
+  try {
+    current.root?.animate(
+      {opacity: [1, 0]},
+      {duration: MAKE_WAY_MS, easing: 'ease-in', fill: 'forwards'},
+    );
+  } catch {
+    // Without the fade it leaves at once.
+  }
+  makingWay = setTimeout(
+    () => {
+      makingWay = undefined;
+      // The host's dismiss takes down whatever toast is up by now: if this
+      // one has left by itself meanwhile, it would hide the unlock.
+      if (showing === current) current.dismiss?.();
+    },
+    current.root ? MAKE_WAY_MS : 0,
+  );
+}
+
+// Steam has decided to show `toast` and has queued it (or not).
+function onArrival(
+  store: NotificationStore,
+  toast: PoppedToast,
+  subject: Subject,
+): void {
+  const what = `${subject.unlock ? 'unlock' : 'progress'} ${subject.key}`;
+  const queue = store.m_rgNotificationToasts;
+  // By id: Steam's queue is a MobX array, which holds its own copy of the
+  // toast it was given.
+  const placeOf = (): number =>
+    Array.isArray(queue)
+      ? queue.findIndex(
+          (queued) => queued.notificationID === toast.notificationID,
+        )
+      : -1;
+  if (!Array.isArray(queue) || placeOf() < 0) {
+    trace(toast.notificationID, `received ${what}, not in Steam's toast queue`);
+    return;
+  }
+  const dropped = prioritizeUnlocks(store);
+  const place = placeOf();
+  const stale = dropped.filter((id) => id !== toast.notificationID);
+  trace(
+    toast.notificationID,
+    place < 0
+      ? `received ${what}, dropped: its unlock is waiting or on screen`
+      : `received ${what}, queued ${place + 1} of ${queue.length}${stale.length > 0 ? `, dropped out-of-date progress #${stale.join(' #')}` : ''}`,
+  );
+  if (subject.unlock) makeWay();
+}
+
+/**
+ * Keeps unlocks ahead of progress toasts (prioritizeUnlocks, makeWay) and
+ * writes each achievement toast's arrival and pop to the log. Returns the
+ * uninstaller. Install it after the duration and completion patches: it logs
+ * what they decided.
+ *
+ * ProcessNotification cannot be patched (a bound MobX action); BShowToast is
+ * the plain method it calls on every notification just before queueing it.
+ */
+export function installQueuePolicy(): () => void {
+  const store = steamGlobals.NotificationStore;
+  if (!store || typeof store.PopNextToastNotification !== 'function') {
+    return () => {};
+  }
+  const patches = [
+    // Also here, so the order holds on a client without BShowToast.
+    beforePatch(store, 'PopNextToastNotification', () => {
+      try {
+        prioritizeUnlocks(store);
+      } catch (error: unknown) {
+        console.warn('[AchievementCustomizer] queue order failed', error);
+      }
+    }),
+    afterPatch(
+      store,
+      'PopNextToastNotification',
+      (...[, popped]: [unknown[], unknown]) => {
+        const toast = popped as PoppedToast | undefined;
+        const subject = subjectOf(toast);
+        if (toast && subject) {
+          showing = {toast, subject, since: performance.now()};
+          const share = readAchievement(toast.data)?.globalPercent ?? 0;
+          const completes =
+            poppedCompletion?.notificationID === toast.notificationID &&
+            poppedCompletion?.completes === true;
+          trace(
+            toast.notificationID,
+            `popped ${subject.unlock ? 'unlock' : 'progress'} ${subject.key}, share ${share}%, completes game ${completes}, ${toast.nToastDurationMS} ms, ${store.m_rgNotificationToasts?.length ?? '?'} waiting`,
+          );
+        } else if (toast) {
+          showing = undefined;
+        }
+        return popped;
+      },
+    ),
+  ];
+  if (typeof store.BShowToast === 'function') {
+    patches.push(
+      afterPatch(
+        store,
+        'BShowToast',
+        (...[args, shown]: [unknown[], unknown]) => {
+          const toast = args[1] as PoppedToast | undefined;
+          const subject = subjectOf(toast);
+          if (toast && subject && shown) {
+            // Steam queues the toast right after this call returns.
+            queueMicrotask(() => {
+              try {
+                onArrival(store, toast, subject);
+              } catch (error: unknown) {
+                console.warn('[AchievementCustomizer] arrival failed', error);
+              }
+            });
+          } else if (toast && subject) {
+            trace(
+              toast.notificationID,
+              `received ${subject.unlock ? 'unlock' : 'progress'} ${subject.key}, not shown: Steam's notification settings`,
+            );
+          }
+          return shown;
+        },
+      ),
+    );
+  }
+  return () => {
+    for (const patch of patches) patch.unpatch();
+    clearTimeout(makingWay);
+    makingWay = undefined;
+    returned.clear();
+    showing = undefined;
   };
 }
 
@@ -360,6 +826,12 @@ export function installSoundPatch(): () => void {
     'PlayNotificationSound',
     (args: unknown[]) => {
       const toast = args[0] as PoppedToast | undefined;
+      if (
+        toast?.eType === ACHIEVEMENT_TYPE &&
+        returned.has(toast.notificationID ?? -1)
+      ) {
+        return undefined;
+      }
       const settings = getCurrentSettings();
       const url = assetUrl(settings.customSound);
       if (!url || toast?.eType !== ACHIEVEMENT_TYPE) return callOriginal;
@@ -378,7 +850,7 @@ export function installSoundPatch(): () => void {
         // A long file stops with its toast.
         setTimeout(() => {
           audio.pause();
-        }, settings.duration);
+        }, toast.nToastDurationMS || settings.duration);
         return undefined;
       } catch (error: unknown) {
         console.warn('[AchievementCustomizer] custom sound failed', error);
@@ -473,6 +945,20 @@ export function installCompletionTracking(): () => void {
           notificationID: toast.notificationID,
           completes: decideCompletion(toast),
         };
+        // Runs after the duration patch (installed first), so the platinum
+        // celebration keeps the time it needs.
+        if (
+          poppedCompletion.completes &&
+          celebratesPlatinum(getCurrentSettings(), {
+            achieved: true,
+            completesGame: true,
+          })
+        ) {
+          toast.nToastDurationMS = Math.max(
+            toast.nToastDurationMS ?? 0,
+            PLATINUM_MIN_MS,
+          );
+        }
       }
       return popped;
     },
@@ -542,7 +1028,9 @@ export function fireTestAchievement(achievement: ToastAchievement): void {
       style: {width: 40, height: 40, objectFit: 'cover'},
     }),
     sound: SOUND_ACHIEVEMENT,
-    duration: getCurrentSettings().duration,
+    duration: celebratesPlatinum(getCurrentSettings(), achievement)
+      ? Math.max(getCurrentSettings().duration, PLATINUM_MIN_MS)
+      : getCurrentSettings().duration,
     achievementToast: achievement,
   };
   toaster.toast(toast);

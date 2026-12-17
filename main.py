@@ -37,6 +37,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "bannerStyle": "gradient",
     "rarityEffects": True,
     "trophyReveal": "spin",
+    "tierGlow": "classic",
+    "iconTrace": True,
     "popupAnimation": True,
     "decorativeElements": "none",
     "entranceStyle": "unfold",
@@ -62,8 +64,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 # What a preset sets, and what a preset file holds: everything except the user's
 # preferences, the preset choice and the saved presets themselves.
 NOT_IN_PRESETS = (
-    "preset", "duration", "position", "rarityEffects", "trophyReveal",
-    "ignoreReducedMotion", "screenshotOnUnlock", "userPresets",
+    "preset", "duration", "position", "rarityEffects", "trophyReveal", "tierGlow",
+    "iconTrace", "ignoreReducedMotion", "screenshotOnUnlock", "userPresets",
 )
 LOOK_DEFAULTS: Dict[str, Any] = {
     key: value for key, value in DEFAULT_SETTINGS.items() if key not in NOT_IN_PRESETS
@@ -300,6 +302,11 @@ class Plugin:
 
     async def get_asset(self, name: str) -> str:
         return _data_url(name)
+
+    async def log_event(self, line: str) -> None:
+        """One stage of an achievement toast's life, so a toast that went wrong shows where."""
+        if isinstance(line, str):
+            decky.logger.info("toast %s", " ".join(line[:300].split()))
 
     async def take_screenshot(self, name: str) -> str:
         """Saves a picture of the screen, pop-up included, to Pictures; returns its path or ''."""

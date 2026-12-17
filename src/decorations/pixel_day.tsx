@@ -6,7 +6,7 @@ import type {JSX} from 'react';
 
 import type {MotionParts} from '../motion';
 import type {Theme} from './index';
-import {BANDS, discSprite, looped, pixel, rowsSprite} from './pixel_art';
+import {BANDS, discSprite, flap, looped, pixel, rowsSprite} from './pixel_art';
 
 // A hard 1px outline keeps text readable over white pixel clouds.
 const TEXT = `
@@ -105,27 +105,27 @@ function css(): MotionParts {
       .ac-px-birds { left: 100%; top: 14px; }
       .ac-px-birds-up {
         box-shadow: ${BIRDS_UP};
-        animation: ac-px-flap 0.5s steps(1, end) infinite;
+        animation: ${flap(0.5)};
       }
       .ac-px-birds-flat {
         box-shadow: ${BIRDS_FLAT};
-        animation: ac-px-flap 0.5s steps(1, end) -0.25s infinite;
+        animation: ${flap(0.5, '-0.25s')};
       }
       .ac-px-sun, .ac-px-rays-a, .ac-px-rays-b { right: 38px; top: 26px; }
       .ac-px-sun { box-shadow: ${SUN}; }
       .ac-px-rays-a {
         box-shadow: ${SUN_RAYS_A};
-        animation: ac-px-flap 1.2s steps(1, end) infinite;
+        animation: ${flap(1.2)};
       }
       .ac-px-rays-b {
         box-shadow: ${SUN_RAYS_B};
-        animation: ac-px-flap 1.2s steps(1, end) -0.6s infinite;
+        animation: ${flap(1.2, '-0.6s')};
       }
       ${TEXT}`,
     full: `
-      .ac-px-clouds-front { animation: ac-px-drift 26s steps(146, end) infinite; }
-      .ac-px-clouds-back { animation: ac-px-drift 48s steps(146, end) infinite; }
-      .ac-px-birds { animation: ac-px-fly 18s steps(198, end) infinite; }
+      .ac-px-clouds-front { animation: ac-px-drift 26s linear infinite; }
+      .ac-px-clouds-back { animation: ac-px-drift 48s linear infinite; }
+      .ac-px-birds { animation: ac-px-fly 18s linear infinite; }
       @keyframes ac-px-fly { to { translate: -396px 0; } }`,
     reduced: '',
   };

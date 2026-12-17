@@ -84,6 +84,29 @@ class BackendTest(unittest.TestCase):
         self.assertTrue(run(self.plugin.save_settings(dict(main.DEFAULT_SETTINGS))))
         self.assertEqual(run(self.plugin.get_settings()), main.DEFAULT_SETTINGS)
 
+    def test_trophy_glow_is_a_preference_and_the_event_trail_is_one_line(self):
+        self.assertEqual(main.DEFAULT_SETTINGS["tierGlow"], "classic")
+        # A preference: no preset carries it, so picking one cannot change it.
+        self.assertNotIn("tierGlow", main.USER_PRESET)
+        self.assertTrue(run(self.plugin.save_settings({"tierGlow": "brilliant"})))
+        self.assertTrue(run(self.plugin.save_settings({"preset": "playstation"})))
+        self.assertEqual(run(self.plugin.get_settings())["tierGlow"], "brilliant")
+        self.write_raw(json.dumps({"tierGlow": 3}))
+        self.assertEqual(run(self.plugin.get_settings())["tierGlow"], "classic")
+        self.assertIs(main.DEFAULT_SETTINGS["iconTrace"], True)
+        self.assertNotIn("iconTrace", main.USER_PRESET)
+        self.assertTrue(run(self.plugin.save_settings({"iconTrace": False})))
+        self.assertIs(run(self.plugin.get_settings())["iconTrace"], False)
+        self.write_raw(json.dumps({"iconTrace": "off"}))
+        self.assertIs(run(self.plugin.get_settings())["iconTrace"], True)
+        with mock.patch.object(decky.logger, "info") as info:
+            run(self.plugin.log_event("#7 rendered gold,\nreveal blood " + "x" * 400))
+            run(self.plugin.log_event(None))
+        self.assertEqual(info.call_count, 1)
+        line = info.call_args.args[1]
+        self.assertTrue(line.startswith("#7 rendered gold, reveal blood"))
+        self.assertLessEqual(len(line), 300)
+
     def test_bad_presets_are_dropped_one_by_one_and_capped(self):
         good = {"id": "user-1", "name": "Mine", "layout": {"custom": True, "height": 60}}
         bad = [{"id": "user-2", "name": 5}, {"id": "user-3", "layout": "x"}, "x", None]

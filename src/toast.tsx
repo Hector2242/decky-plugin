@@ -19,20 +19,37 @@ import {
   hasDecorationBackground,
 } from './decorations';
 import {type MotionParts, motionCss, revealCss} from './motion';
+import {PLATINUM_MOTION} from './motion_platinum';
+import {RELEASED_MOTION} from './motion_released';
+import {
+  PlatinumEffects,
+  type PlatinumStage,
+  platinumCss,
+  platinumTokens,
+} from './platinum';
 import {
   type IconShape,
+  type TierGlow,
   type LayoutPart,
   type ThemeSettings,
   type ToastLayout,
   CARD_BORDER,
   CARD_WIDTH,
+  celebratesPlatinum,
   hexToRgbTriplet,
   isLightColor,
   lineHeight,
   partBox,
   sanitizeSettings,
 } from './settings';
-import {TrophyIcon} from './trophy_icon';
+import {
+  CHALICE_CSS,
+  CHALICE_GLINT_CSS,
+  GLINT_CSS,
+  TIER_SHADES,
+  TROPHY_PAINT_CSS,
+  TrophyIcon,
+} from './trophy_icon';
 
 /** What a toast shows, read from Steam's notification or a sample. */
 export interface ToastAchievement {
@@ -74,9 +91,27 @@ interface AchievementToastProps {
    */
   edgeOf?: (root: HTMLElement) => ToastEdge | null;
   onActivate?: () => void;
-  /** Called once a live toast is on screen: its window has its real size. */
-  onShown?: () => void;
+  /** Called at each stage of a live toast's life, with its root element. */
+  onStage?: (stage: ToastStage, root: HTMLElement) => void;
 }
+
+/**
+ * A live toast's stages: `shown` once its window has its real size, `revealed`
+ * when the trophy's reveal has ended, `closed` when it is taken down.
+ */
+export type ToastStage = 'shown' | 'revealed' | 'closed';
+
+// The standard layout as the celebration's stage: a 48px icon centred 38px
+// from the card's left edge (border, padding, half the icon; motion.ts has the
+// same in --ac-disc-x), the words 12px after it, the card as tall as the icon
+// and its padding make it.
+const STANDARD_STAGE = {
+  iconSize: 48,
+  homeX: CARD_WIDTH / 2 - 38,
+  homeY: 0,
+  cardHeight: 72,
+  textX: CARD_WIDTH / 2 - 74,
+};
 
 /** Corner radius of the achievement icon for each icon shape. */
 export const ICON_RADIUS: Record<IconShape, string> = {
@@ -85,9 +120,12 @@ export const ICON_RADIUS: Record<IconShape, string> = {
   square: '0px',
 };
 
-// PlayStation-like cutoffs on the share of players who have it.
-// Platinum is only for the unlock that completes the game (100%).
-function rarityTier(
+/**
+ * The trophy tier of an achievement: PlayStation-like cutoffs on the share of
+ * players who have it. Platinum is only for the unlock that completes the
+ * game (100%).
+ */
+export function rarityTier(
   achievement: ToastAchievement,
   enabled: boolean,
 ): RarityTier {
@@ -109,16 +147,8 @@ export const UNLOCK_LABEL: Record<RarityTier, string> = {
   platinum: 'Platinum trophy',
 };
 
-// Light, base and dark tone of each tier's metal.
-const TIER_SHADES: Record<
-  Exclude<RarityTier, 'none'>,
-  [string, string, string]
-> = {
-  bronze: ['#f2b47a', '#cd7f32', '#7a4519'],
-  silver: ['#ffffff', '#c0c0c0', '#6f7680'],
-  gold: ['#fff4b0', '#ffd700', '#a87b00'],
-  platinum: ['#ffffff', '#e5e4e2', '#7c8ea6'],
-};
+// Short enough to sit whole beside the widest rarity pill.
+const PROGRESS_LABEL = 'Progress';
 
 function formatPercent(percent: number): string {
   if (percent < 0.1) return '<0.1%';
@@ -173,22 +203,29 @@ function backgroundCss(settings: ThemeSettings): string {
   return 'background: linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));';
 }
 
-function rarityCss(tier: RarityTier, lightCard: boolean): MotionParts {
+function rarityCss(
+  tier: RarityTier,
+  lightCard: boolean,
+  level: TierGlow,
+): MotionParts {
   if (tier === 'none') return {always: '', full: '', reduced: ''};
   const [light, color, dark] = TIER_SHADES[tier];
   // The trophy covers the icon at rest; motion.ts reveals it.
+  // Scoped to the tier's class: the root, or the platinum card under a
+  // celebration's plain one.
+  const scope = `.ac-${tier}`;
   const shared = `
-    .ac-toast {
+    ${scope} {
       --ac-tier: ${color};
       --ac-tier-rgb: ${hexToRgbTriplet(color)};
       --ac-tier-light: ${light};
       --ac-tier-dark: ${dark};
     }
-    .ac-toast .ac-pill { background: rgb(var(--ac-tier-rgb) / 0.18); }
-    .ac-toast .ac-pill, .ac-toast .ac-eyebrow {
+    ${scope} .ac-pill { background: rgb(var(--ac-tier-rgb) / 0.18); }
+    ${scope} .ac-pill, ${scope} .ac-eyebrow {
       color: var(${lightCard ? '--ac-tier-dark' : '--ac-tier'});
     }
-    .ac-toast .ac-icon img, .ac-toast .ac-icon-fallback { border-color: var(--ac-tier); }
+    ${scope} .ac-icon img, ${scope} .ac-icon-fallback { border-color: var(--ac-tier); }
     .ac-trophy {
       position: absolute;
       inset: 0;
@@ -216,58 +253,20 @@ function rarityCss(tier: RarityTier, lightCard: boolean): MotionParts {
       background: none;
       object-fit: contain;
     }
-    .ac-t-base { fill: var(--ac-tier); }
-    .ac-t-light { fill: var(--ac-tier-light); }
-    .ac-t-dark { fill: var(--ac-tier-dark); }
-    .ac-t-shade { fill: var(--ac-tier-dark); opacity: 0.35; }
-    .ac-t-handle, .ac-t-shine { fill: none; stroke-linecap: round; }
-    .ac-t-handle { stroke: var(--ac-tier-dark); stroke-width: 4.5; }
-    .ac-t-shine { stroke: var(--ac-tier-light); stroke-width: 2.4; opacity: 0.85; }
-    .ac-t-star { stroke: var(--ac-tier-dark); stroke-width: 0.8; }
-    /* Each sparkle is its own layer over the cup, scaled about its centre. */
-    .ac-glint {
-      position: absolute;
-      width: 70%;
-      height: 70%;
-      fill: #fff;
-      transform-origin: 79.7% 10.9%;
-    }
-    .ac-trophy .ac-glint svg { width: 100%; height: 100%; }
-    .ac-glint-2 { transform-origin: 14.1% 31.3%; }
-    .ac-glint-3 { transform-origin: 85.9% 68.8%; }
-    .ac-glint-more { display: none; }`;
-  const glint = `
-    .ac-glint { animation: ac-glint 2.4s ease-in-out infinite; }
-    @keyframes ac-glint {
-      0%, 100% { opacity: 0.35; scale: 0.5; }
-      50% { opacity: 1; scale: 1; }
-    }`;
-  if (tier === 'gold') {
-    return {
-      always: `${shared}
-        .ac-gold .ac-ring {
-          opacity: 1;
-          --ac-ring-light: conic-gradient(from 0deg, transparent 0 55%, #FFD700 80%, transparent 100%);
-        }
-        .ac-gold .ac-card {
-          box-shadow: 0 0 14px rgb(255 215 0 / 0.5), 0 0 30px rgb(255 165 0 / 0.2), 0 6px 18px rgb(0 0 0 / 0.35);
-        }
-        .ac-gold .ac-card::before {
-          ${PULSE_LAYER}
-          box-shadow: 0 0 22px rgb(255 215 0 / 0.75), 0 0 48px rgb(255 165 0 / 0.4);
-          animation: ac-pulse 2.5s ease-in-out 900ms infinite;
-        }
-        @keyframes ac-pulse { 50% { opacity: 1; } }`,
-      full: `${glint} .ac-gold .ac-ring::before { animation: ac-spin 2.6s linear infinite; }`,
-      reduced: '',
-    };
-  }
+    ${TROPHY_PAINT_CSS}`;
   if (tier === 'platinum') {
+    // The Trophy Glow setting adds the icon's glow; the rest is platinum's own.
+    const iconGlow = tierGlowCss('platinum', level, lightCard);
     return {
-      always: `${shared}
-        .ac-platinum .ac-card { border-color: ${lightCard ? 'var(--ac-tier-dark)' : '#E5E4E2'}; }
-        /* Steam's own platinum flourish: a shine sweeping across, more sparkles. */
-        .ac-platinum .ac-trophy { overflow: hidden; }
+      always: `${shared}${CHALICE_CSS}
+        .ac-platinum .ac-card { border-color: ${lightCard ? 'var(--ac-tier-dark)' : '#F4F7FB'}; }
+        /* Steam's own platinum flourish: a shine sweeping across. The chalice
+           sits on a dark graphite tile, so its platinum reads as bright metal. */
+        .ac-platinum .ac-trophy {
+          overflow: hidden;
+          background: #1a1f26;
+          background: radial-gradient(circle at 50% 30%, #39424d, #1a1f26 60%, #0d1014);
+        }
         .ac-platinum .ac-trophy::after {
           content: "";
           position: absolute;
@@ -275,33 +274,138 @@ function rarityCss(tier: RarityTier, lightCard: boolean): MotionParts {
           translate: -120% 0;
           background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / 0.6) 46%, rgb(255 255 255 / 0.15) 54%, transparent 70%);
         }
-        .ac-platinum .ac-glint-more { display: inline; }
         .ac-platinum .ac-ring {
           opacity: 1;
-          --ac-ring-light: conic-gradient(from 0deg, transparent 0 50%, #7FF6FF 72%, #E5E4E2 84%, transparent 100%);
+          --ac-ring-light: conic-gradient(from 0deg, transparent 0 50%, #FFFFFF 72%, #CFE3FF 84%, transparent 100%);
         }
+        /* An intense white platinum glow, kept within the window's 14px
+           margin so its edge is never cut. */
         .ac-platinum .ac-card {
-          box-shadow: 0 0 14px rgb(229 228 226 / 0.55), 0 0 30px rgb(0 255 255 / 0.25), 0 6px 18px rgb(0 0 0 / 0.35);
+          box-shadow: 0 0 4px rgb(255 255 255 / 0.85), 0 0 10px rgb(232 241 252 / 0.7), 0 0 16px rgb(205 225 248 / 0.45), inset 0 0 10px rgb(235 243 252 / 0.22), 0 6px 18px rgb(0 0 0 / 0.35);
         }
         .ac-platinum .ac-card::before {
           ${PULSE_LAYER}
-          box-shadow: 0 0 24px rgb(0 255 255 / 0.65), 0 0 52px rgb(229 228 226 / 0.4);
+          box-shadow: 0 0 8px rgb(255 255 255 / 0.95), 0 0 16px rgb(232 241 252 / 0.8), 0 0 22px rgb(205 225 248 / 0.5);
           animation: ac-pulse 2s ease-in-out 900ms infinite;
         }
-        @keyframes ac-pulse { 50% { opacity: 1; } }`,
-      full: `${glint}
+        @keyframes ac-pulse { 50% { opacity: 1; } }${iconGlow.always}`,
+      full: `${CHALICE_GLINT_CSS}${iconGlow.full}
         .ac-platinum .ac-ring::before { animation: ac-spin 2.2s linear infinite; }
-        .ac-platinum .ac-trophy::after { animation: ac-plat-shine 3s ease-in-out infinite; }
-        .ac-glint-2 { animation-delay: -0.8s; }
-        .ac-glint-3 { animation-delay: -1.6s; }
+        .ac-platinum .ac-trophy::after { animation: ac-plat-shine 6s ease-in-out infinite; }
         @keyframes ac-plat-shine {
           0% { translate: -120% 0; }
-          35%, 100% { translate: 120% 0; }
+          18%, 100% { translate: 120% 0; }
         }`,
       reduced: '',
     };
   }
-  return {always: shared, full: glint, reduced: ''};
+  const glow = tierGlowCss(tier, level, lightCard);
+  // Gold keeps the light that circles its icon at every glow level.
+  const ring =
+    tier === 'gold'
+      ? `.ac-gold .ac-ring {
+          opacity: 1;
+          --ac-ring-light: conic-gradient(from 0deg, transparent 0 55%, #FFD700 80%, transparent 100%);
+        }`
+      : '';
+  return {
+    always: `${shared}${ring}${glow.always}`,
+    full: `${GLINT_CSS}
+      ${tier === 'gold' ? '.ac-gold .ac-ring::before { animation: ac-spin 2.6s linear infinite; }' : ''}
+      ${glow.full}`,
+    reduced: glow.reduced,
+  };
+}
+
+type GlowTier = Exclude<RarityTier, 'none'>;
+// The light each trophy gives off (rgb triplets): the bright core of a card's
+// edge, the glow that hugs the icon and the aura beyond; then how strongly
+// the tier shows it, so gold outshines silver and silver bronze.
+const GLOW_TONES: Record<GlowTier, [string, string, string, number]> = {
+  bronze: ['255 214 180', '224 138 74', '163 84 28', 0.6],
+  silver: ['255 255 255', '214 226 240', '143 163 186', 0.75],
+  gold: ['255 233 166', '255 194 74', '232 135 12', 1],
+  platinum: ['255 255 255', '232 241 252', '160 198 242', 1],
+};
+
+/**
+ * The glow of a trophy, on from the toast's first frame to its last (user,
+ * 2026-12-13: "I want it through out the whole time not just when the trophy
+ * is revealed"; a bloom at the reveal read as a flash of under a second).
+ * Subtle is a tight glow on the icon's edge; Classic adds the aura around the
+ * icon and lights gold's card; Brilliant is stronger, lights every tier's
+ * card and breathes. Platinum takes the icon's glow at each level on top of
+ * the card glow and pulse it always had. Every shadow ends inside the toast
+ * window's 14px margin.
+ */
+function tierGlowCss(
+  tier: GlowTier,
+  level: TierGlow,
+  lightCard: boolean,
+): MotionParts {
+  if (level === 'off') return {always: '', full: '', reduced: ''};
+  const scope = `.ac-${tier}`;
+  const [core, glow, deep, strength] = GLOW_TONES[tier];
+  const a = (alpha: number): string => (alpha * strength).toFixed(2);
+  const edge = `
+    ${scope} .ac-icon {
+      box-shadow: 0 0 6px rgb(${glow} / ${a(0.7)});
+    }`;
+  // A gold cup stands in warm light, not on the olive that yellow makes
+  // with black, in a frame lit from the top left like the cup itself.
+  const tile =
+    tier === 'gold'
+      ? `
+    .ac-gold .ac-trophy {
+      border-color: transparent;
+      background: #2a1a00;
+      background:
+        radial-gradient(circle at 50% 36%, #8f5d08, #4a2c02 48%, #1c1000 84%) padding-box,
+        linear-gradient(140deg, #fff3c4, #f7c948 30%, #b47708 68%, #f2bd3e) border-box;
+    }`
+      : '';
+  if (level === 'subtle') {
+    return {always: `${edge}${tile}`, full: '', reduced: ''};
+  }
+  const brilliant = level === 'brilliant';
+  // Platinum's card keeps the glow and pulse of its own.
+  const lit = tier !== 'platinum' && (tier === 'gold' || brilliant);
+  const card = lit
+    ? `
+    ${scope} .ac-card {
+      box-shadow: 0 0 ${brilliant ? 5 : 4}px rgb(${core} / ${a(brilliant ? 0.9 : 0.7)}), 0 0 ${brilliant ? 13 : 12}px rgb(${glow} / ${a(brilliant ? 0.75 : 0.6)}), 0 6px 18px rgb(0 0 0 / 0.35);
+    }`
+    : '';
+  const breath = brilliant
+    ? `
+    .ac-aura::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: 0 0 16px 3px rgb(${glow} / ${a(0.45)});
+      opacity: 0.5;
+    }`
+    : '';
+  // On a light card the deep tone read as a smudge of orange under the tile.
+  const outer = lightCard
+    ? `${glow} / ${a(0.45)}`
+    : `${deep} / ${a(brilliant ? 0.7 : 0.6)}`;
+  return {
+    always: `${edge}${tile}${card}
+    .ac-aura {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      box-shadow: 0 0 6px 1px rgb(${glow} / ${a(0.8)}), 0 0 ${brilliant ? 14 : 12}px ${brilliant ? 3 : 2}px rgb(${outer});
+    }${breath}`,
+    full: brilliant
+      ? '.ac-aura::before { animation: ac-aura-breath 3.6s ease-in-out infinite; } @keyframes ac-aura-breath { 50% { opacity: 1; } }'
+      : '',
+    reduced: '',
+  };
 }
 
 function shineCss(settings: ThemeSettings, intense: boolean): MotionParts {
@@ -402,7 +506,7 @@ function baseCss(settings: ThemeSettings, tier: RarityTier): MotionParts {
         border-radius: var(--ac-icon-radius);
       }
       .ac-compact .ac-icon { flex-basis: 40px; width: 40px; height: 40px; }
-      .ac-face { height: 100%; border-radius: inherit; }
+      .ac-face, .ac-art { height: 100%; border-radius: inherit; }
       .ac-icon img, .ac-icon-fallback {
         display: block;
         width: 100%;
@@ -563,23 +667,42 @@ function baseCss(settings: ThemeSettings, tier: RarityTier): MotionParts {
 
 /**
  * Builds the complete stylesheet of a toast. Exported so the CSS can be
- * checked off-device; pass sanitized settings.
+ * checked off-device; pass sanitized settings. `celebrate` plays the platinum
+ * celebration in place of the entrance and the reveal.
  */
 export function buildToastCss(
   settings: ThemeSettings,
   tier: RarityTier,
+  celebrate = false,
 ): string {
+  const reveal = tier === 'none' || celebrate ? 'off' : settings.trophyReveal;
   const parts: MotionParts[] = [
     baseCss(settings, tier),
-    motionCss(settings.popupAnimation ? settings.entranceStyle : null),
-    // Pale tiers turn to their dark tone on light cards to stay readable.
-    rarityCss(tier, isLightColor(settings.primaryColor)),
-    revealCss(
-      tier === 'none' ? 'off' : settings.trophyReveal,
-      settings.duration,
+    // Platinum keeps the motion it was signed off with: the released set when
+    // it celebrates, the set frozen before later refinements when it does not.
+    motionCss(
+      settings.popupAnimation ? settings.entranceStyle : null,
+      celebrate
+        ? RELEASED_MOTION
+        : tier === 'platinum'
+          ? PLATINUM_MOTION
+          : undefined,
     ),
+    // Pale tiers turn to their dark tone on light cards to stay readable.
+    rarityCss(tier, isLightColor(settings.primaryColor), settings.tierGlow),
+    revealCss(reveal, settings.duration, tier === 'platinum'),
     decorationCss(settings.decorativeElements),
   ];
+  if (celebrate) parts.push(platinumCss());
+  // Icon Light Trace off: the light's layer is never drawn (gold's circling
+  // light, the PlayStation entrance's pass). Platinum's sheet stays as it is.
+  if (!settings.iconTrace && tier !== 'platinum') {
+    parts.push({
+      always: '.ac-toast .ac-ring::before { display: none; }',
+      full: '',
+      reduced: '',
+    });
+  }
   const join = (key: keyof MotionParts): string =>
     parts.map((part) => part[key]).join('\n');
   if (settings.ignoreReducedMotion) {
@@ -630,6 +753,50 @@ function partStyle(layout: ToastLayout, part: LayoutPart): CSSProperties {
   };
 }
 
+/**
+ * Whether an animationend on the trophy is the reveal finishing: the
+ * trophy's own animation (not a child's or a pseudo-element's), with nothing
+ * of it still running. A toast whose window was sized after it mounted has
+ * its animations restarted, and the end of the discarded run arrives late.
+ */
+export function endsReveal(
+  event: {
+    target: EventTarget;
+    currentTarget: EventTarget;
+    pseudoElement?: string;
+  },
+  stale = false,
+): boolean {
+  // `stale`: the restart for a window that was hidden has not run yet, so
+  // this end belongs to the run it throws away.
+  if (stale) return false;
+  if (event.target !== event.currentTarget || event.pseudoElement) return false;
+  const animations = (event.currentTarget as Element).getAnimations?.() ?? [];
+  return !animations.some(
+    (animation) =>
+      animation.playState === 'running' &&
+      animation.effect?.getComputedTiming().iterations !== Infinity,
+  );
+}
+
+/**
+ * Starts a toast's animations again from the beginning: the ones it was
+ * mounted with as well as the ones running now. getAnimations() stops listing
+ * an animation that has ended without a forwards fill, and a window that was
+ * hidden jumps to real time in its first frame, which ends the short ones at
+ * once: restarted from that list alone, the trophy side of Spin never turned.
+ */
+export function restartAnimations(
+  root: {getAnimations(options: {subtree: boolean}): Animation[]},
+  mounted: Animation[],
+): void {
+  const all = new Set([...mounted, ...root.getAnimations({subtree: true})]);
+  for (const animation of all) {
+    animation.cancel();
+    animation.play();
+  }
+}
+
 /** Renders one achievement toast with the given theme. */
 export function AchievementToast({
   achievement,
@@ -637,10 +804,14 @@ export function AchievementToast({
   mode,
   edgeOf,
   onActivate,
-  onShown,
+  onStage,
 }: AchievementToastProps) {
   const settings = useMemo(() => sanitizeSettings(rawSettings), [rawSettings]);
   const rootRef = useRef<HTMLDivElement>(null);
+  const revealedRef = useRef(false);
+  // True until the restart below has run: ends reported before it belong to
+  // the run it throws away.
+  const staleRef = useRef(false);
   // Null when Steam's toast window is stock and the position was not applied.
   const [windowFlags, setWindowFlags] = useState<string | null>('');
   const [compact, setCompact] = useState(false);
@@ -683,25 +854,50 @@ export function AchievementToast({
     const view = root.ownerDocument.defaultView;
     if (!view) return;
     let restart = view.innerHeight < minWindowHeight;
-    if (!restart) onShown?.();
+    if (!restart) onStage?.('shown', root);
+    // Platinum is signed off as it plays today, so it keeps the restart it
+    // had: only what the browser still lists.
+    const mounted =
+      tier === 'platinum' ? [] : root.getAnimations({subtree: true});
+    const replay = () => {
+      restartAnimations(root, mounted);
+      staleRef.current = false;
+    };
     const onResize = () => {
       if (view.innerHeight < minWindowHeight) return;
       measure();
       if (!restart) return;
       restart = false;
-      for (const animation of root.getAnimations({subtree: true})) {
-        animation.cancel();
-        animation.play();
-      }
-      onShown?.();
+      replay();
+      onStage?.('shown', root);
     };
     view.addEventListener('resize', onResize);
+    // Steam mounts a toast while its window is still hidden, and Chrome keeps
+    // animations created then on the main thread for good: every frame of them
+    // is drawn again (measured on the Deck). Started again in the window's
+    // first frame they run on the compositor; inside the visibility event
+    // itself is too early.
+    const page = root.ownerDocument;
+    staleRef.current = restart || page.hidden;
+    let frame = 0;
+    const onVisible = () => {
+      if (page.hidden || frame) return;
+      frame = view.requestAnimationFrame(replay);
+    };
+    if (page.hidden) page.addEventListener('visibilitychange', onVisible);
     return () => {
+      onStage?.('closed', root);
       view.removeEventListener('resize', onResize);
+      page.removeEventListener('visibilitychange', onVisible);
+      view.cancelAnimationFrame(frame);
     };
   }, [mode, edgeOf]);
 
   const tier = rarityTier(achievement, settings.rarityEffects);
+  // The unlock that completes a game opens with the platinum celebration (not
+  // in Steam's stock 80px window: no room; never in a preview).
+  const celebrate =
+    mode === 'live' && !compact && celebratesPlatinum(settings, achievement);
   const trophyUrl = useAsset(
     tier === 'none' ? '' : settings.trophyImages[tier],
   );
@@ -713,7 +909,10 @@ export function AchievementToast({
     labels: null,
     userPresets: null,
   });
-  const css = useMemo(() => buildToastCss(settings, tier), [cssKey, tier]);
+  const css = useMemo(
+    () => buildToastCss(settings, tier, celebrate),
+    [cssKey, tier, celebrate],
+  );
 
   const {progress} = achievement;
   const shownProgress =
@@ -733,8 +932,14 @@ export function AchievementToast({
     : 0;
 
   // Only an unlock earns its trophy.
-  const revealing =
-    tier !== 'none' && settings.trophyReveal !== 'off' && achievement.achieved;
+  const earnsTrophy = (shownTier: RarityTier): boolean =>
+    shownTier !== 'none' &&
+    settings.trophyReveal !== 'off' &&
+    achievement.achieved;
+  // A trophy lights its icon from behind at Classic and up.
+  const glows = (shownTier: RarityTier): boolean =>
+    shownTier !== 'none' &&
+    (settings.tierGlow === 'classic' || settings.tierGlow === 'brilliant');
   // A stock window sits where Steam put it: bottom right unless a game moved it.
   const edge =
     windowFlags === null
@@ -743,73 +948,114 @@ export function AchievementToast({
 
   const classes = ['ac-toast'];
   if (mode === 'preview') classes.push('ac-preview');
-  if (revealing) classes.push('ac-reveal');
   if (compact) classes.push('ac-compact');
   if (free) classes.push('ac-free');
-  if (tier !== 'none') classes.push(`ac-${tier}`);
+  if (celebrate) {
+    classes.push('ac-celebrate');
+  } else {
+    if (earnsTrophy(tier)) classes.push('ac-reveal');
+    if (tier !== 'none') classes.push(`ac-${tier}`);
+  }
   if (hasDecorationBackground(settings.decorativeElements)) {
     classes.push('ac-decoration-space');
   }
-  const cardClass = settings.popupAnimation
-    ? `ac-card ac-in-${settings.entranceStyle}`
-    : 'ac-card';
-  const pill =
-    achievement.globalPercent > 0 ? (
-      <span className={tier === 'none' ? 'ac-pill ac-pct' : 'ac-pill'}>
-        {formatPercent(achievement.globalPercent)}
-      </span>
-    ) : null;
-  const label = achievement.achieved
-    ? settings.labels[tier].trim() || UNLOCK_LABEL[tier]
-    : 'Achievement progress';
   const {layout} = settings;
   const shown = (part: LayoutPart): boolean => !free || layout[part].show;
   const at = (part: LayoutPart): CSSProperties | undefined =>
     free ? partStyle(layout, part) : undefined;
-
-  return (
-    <div
-      ref={rootRef}
-      className={classes.join(' ')}
-      data-edge={edge}
-      style={
-        free && mode === 'preview'
-          ? {...cssTokens(settings, free), zoom}
-          : cssTokens(settings, free)
+  // The celebration runs between the icon's seat and the card's centre, at
+  // the live width: no preview plays it.
+  const stage: PlatinumStage = free
+    ? {
+        iconSize: layout.icon.size,
+        homeX:
+          CARD_WIDTH / 2 - (CARD_BORDER + layout.icon.x + layout.icon.size / 2),
+        homeY:
+          layout.height / 2 -
+          (CARD_BORDER + layout.icon.y + layout.icon.size / 2),
+        cardHeight: layout.height,
+        textX: CARD_WIDTH / 2 - (CARD_BORDER + layout.title.x),
       }
-      onClick={onActivate}
-    >
-      <style>{css}</style>
+    : STANDARD_STAGE;
+  const style: CSSProperties = {
+    ...cssTokens(settings, free),
+    ...(free && mode === 'preview' ? {zoom} : {}),
+    ...(celebrate ? (platinumTokens(stage) as CSSProperties) : {}),
+  };
+
+  // The card as a tier shows it; the celebration shows its platinum one.
+  const card = (shownTier: RarityTier, entrance: boolean) => {
+    const pill =
+      achievement.globalPercent > 0 ? (
+        <span className={shownTier === 'none' ? 'ac-pill ac-pct' : 'ac-pill'}>
+          {formatPercent(achievement.globalPercent)}
+        </span>
+      ) : null;
+    const label = achievement.achieved
+      ? settings.labels[shownTier].trim() || UNLOCK_LABEL[shownTier]
+      : PROGRESS_LABEL;
+    return (
       <div
-        className={cardClass}
+        className={
+          entrance && settings.popupAnimation
+            ? `ac-card ac-in-${settings.entranceStyle}`
+            : 'ac-card'
+        }
         style={free ? {height: layout.height} : undefined}
       >
         <DecorationLayer variant={settings.decorativeElements} />
         <div className="ac-icon" style={at('icon')}>
-          {/* Reveals animate this wrapper, so a late image failure that swaps
-              in the badge does not restart them. */}
+          {glows(shownTier) ? <span className="ac-aura" /> : null}
+          {/* Reveals and the celebration animate these wrappers, so a late
+              image failure that swaps in the badge does not restart them. */}
           <div className="ac-face">
-            {achievement.image && !imageFailed ? (
-              <img
-                src={achievement.image}
-                alt=""
-                onError={() => {
-                  setImageFailed(true);
-                }}
-              />
-            ) : (
-              <div className="ac-icon-fallback">
-                <Badge />
-              </div>
-            )}
+            <div className="ac-art">
+              {achievement.image && !imageFailed ? (
+                <img
+                  src={achievement.image}
+                  alt=""
+                  onError={() => {
+                    setImageFailed(true);
+                  }}
+                />
+              ) : (
+                <div className="ac-icon-fallback">
+                  <Badge />
+                </div>
+              )}
+            </div>
           </div>
-          {revealing ? (
+          {earnsTrophy(shownTier) ? (
             <>
-              <div className="ac-trophy">
-                {trophyUrl ? <img src={trophyUrl} alt="" /> : <TrophyIcon />}
+              <div
+                className="ac-trophy"
+                // Every reveal ends with the trophy's own animation; the
+                // platinum chalice is left as it is.
+                onAnimationEnd={
+                  shownTier === 'platinum'
+                    ? undefined
+                    : (event) => {
+                        const root = rootRef.current;
+                        if (
+                          !root ||
+                          revealedRef.current ||
+                          !endsReveal(event, staleRef.current)
+                        ) {
+                          return;
+                        }
+                        revealedRef.current = true;
+                        onStage?.('revealed', root);
+                      }
+                }
+              >
+                {trophyUrl ? (
+                  <img src={trophyUrl} alt="" />
+                ) : (
+                  <TrophyIcon chalice={shownTier === 'platinum'} />
+                )}
               </div>
               {/* Reveal sprites; Blood and Laser Blast use all eight. */}
-              {settings.trophyReveal === 'trophy' ? null : (
+              {settings.trophyReveal === 'trophy' || celebrate ? null : (
                 <span className="ac-reveal-fx">
                   {[...Array(8).keys()].map((n) => (
                     <i key={n} />
@@ -856,6 +1102,27 @@ export function AchievementToast({
           ) : null}
         </div>
       </div>
+    );
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      className={classes.join(' ')}
+      data-edge={edge}
+      style={style}
+      onClick={onActivate}
+    >
+      <style>{css}</style>
+      {celebrate ? (
+        <>
+          <div className="ac-platinum ac-final">{card('platinum', false)}</div>
+          <div className="ac-plain">{card('none', true)}</div>
+          <PlatinumEffects trophyUrl={trophyUrl} />
+        </>
+      ) : (
+        card(tier, true)
+      )}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   BANDS,
   drawLimbs,
   fallingSprites,
+  flap,
   pixel,
   seeded,
 } from './pixel_art';
@@ -177,11 +178,11 @@ function css(): MotionParts {
       .ac-px-branches { box-shadow: ${SAKURA.branches}; }
       .ac-px-shimmer-a {
         box-shadow: ${SAKURA.glintA};
-        animation: ac-px-flap 1.4s steps(1, end) infinite;
+        animation: ${flap(1.4)};
       }
       .ac-px-shimmer-b {
         box-shadow: ${SAKURA.glintB};
-        animation: ac-px-flap 1.4s steps(1, end) -0.7s infinite;
+        animation: ${flap(1.4, '-0.7s')};
       }
       ${PETALS.always}
       ${TEXT}`,

@@ -28,6 +28,7 @@ import {
   ICON_SHAPE_OPTIONS,
   POSITION_OPTIONS,
   REVEAL_OPTIONS,
+  TIER_GLOW_OPTIONS,
   TOAST_SHAPE_OPTIONS,
   changeSettings,
   getCurrentSettings,
@@ -357,6 +358,11 @@ export function Panel({isActive}: PanelProps) {
         <PanelSectionRow>
           <DropdownItem
             label="Preset"
+            description={
+              settings.preset === 'custom'
+                ? 'Custom is not saved: picking another preset replaces it. Save it as a preset in Achievement Creation to keep it.'
+                : undefined
+            }
             rgOptions={presetOptions(settings)}
             selectedOption={settings.preset}
             onChange={(option) => {
@@ -571,6 +577,32 @@ export function Panel({isActive}: PanelProps) {
               selectedOption={settings.trophyReveal}
               onChange={(option) => {
                 update({trophyReveal: option.data});
+              }}
+            />
+          </PanelSectionRow>
+        )}
+        {settings.rarityEffects && (
+          <PanelSectionRow>
+            <DropdownItem
+              label="Trophy Glow"
+              description="How strongly a trophy glows while its toast is up, platinum included"
+              rgOptions={TIER_GLOW_OPTIONS}
+              selectedOption={settings.tierGlow}
+              onChange={(option) => {
+                update({tierGlow: option.data});
+              }}
+            />
+          </PanelSectionRow>
+        )}
+        {(settings.rarityEffects ||
+          (settings.popupAnimation && settings.entranceStyle === 'drop')) && (
+          <PanelSectionRow>
+            <ToggleField
+              label="Icon Light Trace"
+              description="The light that travels around the achievement icon; platinum keeps its own"
+              checked={settings.iconTrace}
+              onChange={(checked) => {
+                update({iconTrace: checked});
               }}
             />
           </PanelSectionRow>

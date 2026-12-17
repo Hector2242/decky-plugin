@@ -23,6 +23,7 @@ import {
   EDITOR_ROUTE,
   installCompletionTracking,
   installDurationPatch,
+  installQueuePolicy,
   installSoundPatch,
   installToastRenderPatch,
 } from './steam';
@@ -43,6 +44,7 @@ export default definePlugin(() => {
   const unpatchDuration = installDurationPatch();
   const stopCompletionTracking = installCompletionTracking();
   const unpatchSound = installSoundPatch();
+  const stopQueuePolicy = installQueuePolicy();
   routerHook.addRoute(EDITOR_ROUTE, Editor, {exact: true});
 
   // When Decky reloads the plugin, the Quick Access menu can keep showing the
@@ -94,14 +96,26 @@ export default definePlugin(() => {
     icon: <PaletteIcon />,
     onDismount() {
       unloaded = true;
-      removeEventListener(SETTINGS_CHANGED, onSettingsChanged);
-      if (retry) clearInterval(retry);
-      unpatchRender();
-      unpatchDuration();
-      stopCompletionTracking();
-      unpatchSound();
-      routerHook.removeRoute(EDITOR_ROUTE);
-      removeMainWindowCss();
+      // Each on its own: one that throws must not leave the rest installed,
+      // or a reload stacks a second set of patches on a stale one.
+      const steps: Array<() => void> = [
+        () => removeEventListener(SETTINGS_CHANGED, onSettingsChanged),
+        () => clearInterval(retry),
+        unpatchRender,
+        unpatchDuration,
+        stopCompletionTracking,
+        unpatchSound,
+        stopQueuePolicy,
+        () => routerHook.removeRoute(EDITOR_ROUTE),
+        removeMainWindowCss,
+      ];
+      for (const step of steps) {
+        try {
+          step();
+        } catch (error) {
+          console.error('[AchievementCustomizer] cleanup failed', error);
+        }
+      }
     },
   };
 });

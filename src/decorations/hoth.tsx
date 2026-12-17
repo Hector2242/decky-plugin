@@ -12,6 +12,7 @@ import type {Theme} from './index';
 import {
   BANDS,
   FIREBALL_COLORS,
+  blink,
   columnClip,
   discSprite,
   fallingSprites,
@@ -465,6 +466,8 @@ const STRIDE = [1, 2, 3, 4, 5]
 // side on and fire all the way in, cannons alternating; the first climbs away,
 // the second banks into the walker's 2.6 s bolt and is shot down.
 const XWINGS = [0.3, 0.8];
+// Drawn a little under their sprite's size, so less of the text is covered.
+const XWING_SIZE = 0.85;
 // The shared pixel fireball, drawn on a 24 grid and shown at 32px.
 const BOOM = svgSheet(fireballFrames(), FIREBALL_COLORS);
 // How far each X-wing's bolts fly (px) to reach the walker's armor from its
@@ -804,8 +807,8 @@ function css(): MotionParts {
         0%, 31.5% { opacity: 0; translate: 0 0; }
         31.6% { opacity: 1; translate: 0 0; animation-timing-function: ease-out; }
         36% { translate: ${dx}px ${dy}px; animation-timing-function: ease-in; }
-        45% { opacity: 1; translate: ${Math.round(dx * 1.4)}px ${dy + 40}px; }
-        45.1%, 100% { opacity: 0; translate: ${Math.round(dx * 1.4)}px ${dy + 40}px; }
+        41% { opacity: 1; animation-timing-function: ease-in; }
+        45%, 100% { opacity: 0; translate: ${Math.round(dx * 1.4)}px ${dy + 40}px; }
       }`,
       ).join('')}`;
   return {
@@ -814,7 +817,7 @@ function css(): MotionParts {
       .ac-px-stars { box-shadow: ${starsOf(false)}; }
       .ac-px-twinkle {
         box-shadow: ${starsOf(true)};
-        animation: ac-px-blink 3.2s steps(1, end) infinite;
+        animation: ${blink(3.2)};
       }
       .ac-px-moon { right: 66px; top: 2px; box-shadow: ${MOON}; }
       ${RANGES.join('\n')}
@@ -831,7 +834,7 @@ function css(): MotionParts {
       .ac-px-snow-detail { box-shadow: ${SNOW_DETAIL}; }
       .ac-px-glints {
         box-shadow: ${GLINTS};
-        animation: ac-px-blink 2.2s steps(1, end) infinite;
+        animation: ${blink(2.2)};
       }
       .ac-px-atat { right: 6px; bottom: 4px; width: 84px; height: 58px; }
       .ac-px-atat-body { left: 0; top: 0; box-shadow: ${WALKER}; }
@@ -852,8 +855,8 @@ function css(): MotionParts {
         height: 30px;
         background: ${xwingSheet()} 0 0 / 100% 100% no-repeat;
       }
-      .ac-px-xw-shot { left: 22px; top: 5px; box-shadow: ${BOLT}; }
-      .ac-px-xw-shot-b { top: 23px; }
+      .ac-px-xw-shot { left: 21px; top: 7px; box-shadow: ${BOLT}; }
+      .ac-px-xw-shot-b { top: 22px; }
       .ac-px-xw-hit { left: ${22 + REACH[0]}px; top: 21px; box-shadow: ${SPARK}; opacity: 0; }
       .ac-px-xw-2 .ac-px-xw-hit { left: ${22 + REACH[1]}px; }
       .ac-px-xw-side, .ac-px-boom, .ac-px-debris { opacity: 0; }
@@ -874,7 +877,7 @@ function css(): MotionParts {
       ${TEXT}`,
     full: `
       .ac-px-leg { animation: ac-px-stride 3.2s steps(1, end) var(--ac-px-d) infinite; }
-      .ac-px-atat-body { animation: ac-px-sway 0.8s steps(1, end) infinite; }
+      .ac-px-atat-body { animation: ac-px-sway 3.2s steps(1, end) infinite; }
       .ac-px-ground { animation: ac-px-scroll 57.6s steps(144, end) infinite; }
       .ac-px-bolt { animation: ac-px-bolt 2s 0.6s infinite; }
       .ac-px-bolt-2 { animation-delay: 0.85s; }
@@ -888,9 +891,12 @@ function css(): MotionParts {
         93.75% { translate: -6px -4px; }
       }
       @keyframes ac-px-scroll { to { translate: ${COLUMNS * 2}px 0; } }
-      @keyframes ac-px-sway { 50% { translate: 0 2px; } }
+      @keyframes ac-px-sway {
+        12.5%, 37.5%, 62.5%, 87.5% { translate: 0 2px; }
+        25%, 50%, 75% { translate: 0 0; }
+      }
       @keyframes ac-px-bolt {
-        0% { opacity: 1; translate: 0 0; animation-timing-function: steps(60, end); }
+        0% { opacity: 1; translate: 0 0; animation-timing-function: linear; }
         24% { opacity: 1; translate: -240px 0; }
         24.1%, 100% { opacity: 0; translate: -240px 0; }
       }
@@ -929,21 +935,21 @@ function css(): MotionParts {
         31.5%, 100% { translate: 0 0; }
       }
       @keyframes ac-px-side1 {
-        0% { opacity: 0; scale: 0.3; rotate: 0deg; animation-timing-function: ease-out; }
+        0% { opacity: 0; scale: ${0.3 * XWING_SIZE}; rotate: 0deg; animation-timing-function: ease-out; }
         2% { opacity: 1; }
-        ${ARRIVE}% { opacity: 1; scale: 1; }
+        ${ARRIVE}% { opacity: 1; scale: ${XWING_SIZE}; }
         46% { rotate: 0deg; animation-timing-function: ease-in-out; }
-        50% { scale: 1; animation-timing-function: ease-in; }
+        50% { scale: ${XWING_SIZE}; animation-timing-function: ease-in; }
         55% { rotate: -22deg; animation-timing-function: ease-out; }
-        64% { opacity: 1; scale: 0.75; rotate: -32deg; }
-        64.1%, 100% { opacity: 0; scale: 0.75; rotate: -32deg; }
+        64% { opacity: 1; scale: ${0.75 * XWING_SIZE}; rotate: -32deg; }
+        64.1%, 100% { opacity: 0; scale: ${0.75 * XWING_SIZE}; rotate: -32deg; }
       }
       @keyframes ac-px-side2 {
-        0% { opacity: 0; scale: 0.3; animation-timing-function: ease-out; }
+        0% { opacity: 0; scale: ${0.3 * XWING_SIZE}; animation-timing-function: ease-out; }
         2% { opacity: 1; }
-        ${ARRIVE}% { opacity: 1; scale: 1; }
-        31.4% { opacity: 1; scale: 1; }
-        31.5%, 100% { opacity: 0; scale: 1; }
+        ${ARRIVE}% { opacity: 1; scale: ${XWING_SIZE}; }
+        31.4% { opacity: 1; scale: ${XWING_SIZE}; }
+        31.5%, 100% { opacity: 0; scale: ${XWING_SIZE}; }
       }
       @keyframes ac-px-pose1 {
         ${TURN_IN}

@@ -4,7 +4,7 @@
 
 import type {JSX} from 'react';
 
-import type {MotionParts} from '../motion';
+import {type MotionParts, LOOP_CYCLES, cycled} from '../motion';
 import type {Theme} from './index';
 
 const SPARKLES = [
@@ -104,8 +104,9 @@ function SparklesLayer(): JSX.Element {
   );
 }
 
-// Per-element timing rules carry `.ac-decoration` so the animation shorthands
-// in either motion branch cannot reset them.
+// Per-element delays carry `.ac-decoration` so the animation shorthands in
+// either motion branch cannot reset them; each element's own period is
+// `--ac-loop`.
 function sparklesCss(): MotionParts {
   const placed = SPARKLES.map(
     (sparkle, i) => `
@@ -115,7 +116,7 @@ function sparklesCss(): MotionParts {
         width: ${sparkle.size}px;
         height: ${sparkle.size}px;
         animation-delay: ${sparkle.delay}s;
-        animation-duration: ${sparkle.duration}s;
+        --ac-loop: ${sparkle.duration}s;
       }`,
   );
   return {
@@ -129,14 +130,19 @@ function sparklesCss(): MotionParts {
       }
       ${placed.join('\n')}`,
     full: `
-      .ac-sparkle { animation: ac-sparkle 2.5s ease-in-out infinite; }
+      .ac-sparkle {
+        animation: ac-sparkle calc(var(--ac-loop) * ${LOOP_CYCLES}) ease-in-out infinite;
+      }
       @keyframes ac-sparkle {
-        0%, 100% { opacity: 0; transform: scale(0.2) rotate(0deg); }
-        35% { opacity: 1; transform: scale(1) rotate(25deg); }
-        65% { opacity: 0.85; transform: scale(0.9) rotate(35deg); }
+        ${cycled([
+          [0, 'opacity: 0; transform: scale(0.2) rotate(0deg);'],
+          [35, 'opacity: 1; transform: scale(1) rotate(25deg);'],
+          [65, 'opacity: 0.85; transform: scale(0.9) rotate(35deg);'],
+        ])}
+        100% { opacity: 0; transform: scale(0.2) rotate(0deg); }
       }`,
     reduced:
-      '.ac-sparkle { animation: ac-glow 2.5s ease-in-out infinite alternate; }',
+      '.ac-sparkle { animation: ac-glow var(--ac-loop) ease-in-out infinite alternate; }',
   };
 }
 
@@ -279,7 +285,7 @@ function skyNightCss(): MotionParts {
         top: ${top}%;
         left: ${left}%;
         animation-delay: ${delay}s;
-        animation-duration: ${duration}s;
+        --ac-loop: ${duration}s;
       }`,
   );
   const crescent =
@@ -324,15 +330,20 @@ function skyNightCss(): MotionParts {
       .ac-constellation { position: absolute; fill: #fff; }
       ${NIGHT_TEXT}`,
     full: `
-      .ac-star { animation: ac-twinkle 2.5s ease-in-out infinite alternate; }
+      .ac-star {
+        animation: ac-twinkle calc(var(--ac-loop) * ${2 * LOOP_CYCLES}) ease-in-out infinite;
+      }
       @keyframes ac-twinkle {
-        from { opacity: 0.25; transform: scale(0.7); }
-        to   { opacity: 1; transform: scale(1.25); }
+        ${cycled([
+          [0, 'opacity: 0.25; transform: scale(0.7);'],
+          [50, 'opacity: 1; transform: scale(1.25);'],
+        ])}
+        100% { opacity: 0.25; transform: scale(0.7); }
       }
       .ac-drift-stars { animation: ac-drift-left 60s linear infinite; }
       ${DRIFT_KEYFRAMES}`,
     reduced:
-      '.ac-star { animation: ac-glow 2.5s ease-in-out infinite alternate; }',
+      '.ac-star { animation: ac-glow var(--ac-loop) ease-in-out infinite alternate; }',
   };
 }
 

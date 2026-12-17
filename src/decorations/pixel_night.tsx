@@ -7,7 +7,14 @@ import type {JSX} from 'react';
 
 import type {MotionParts} from '../motion';
 import type {Theme} from './index';
-import {BANDS, gridSprite, looped, pixel, twinkleStars} from './pixel_art';
+import {
+  BANDS,
+  blink,
+  gridSprite,
+  looped,
+  pixel,
+  twinkleStars,
+} from './pixel_art';
 
 const TEXT = `
   .ac-title, .ac-desc {
@@ -125,7 +132,7 @@ function css(): MotionParts {
       .ac-px-far { box-shadow: ${FAR_STARS}; }
       .ac-px-blink {
         box-shadow: ${BLINK_STARS};
-        animation: ac-px-blink 2.8s steps(1, end) infinite;
+        animation: ${blink(2.8)};
       }
       ${TWINKLES.css}
       .ac-px-shoot {
@@ -140,16 +147,8 @@ function css(): MotionParts {
       .ac-px-far { animation: ac-px-drift 90s steps(146, end) infinite; }
       .ac-px-shoot { animation: ac-px-shoot 6.5s 0.8s infinite; }
       @keyframes ac-px-shoot {
-        0% {
-          translate: 0 0;
-          opacity: 1;
-          animation-timing-function: steps(16, end);
-        }
-        9% {
-          translate: 96px 32px;
-          opacity: 1;
-          animation-timing-function: steps(1, end);
-        }
+        0% { translate: 0 0; opacity: 1; animation-timing-function: linear; }
+        6% { opacity: 1; animation-timing-function: ease-in; }
         9.5%, 100% { translate: 96px 32px; opacity: 0; }
       }`,
     reduced: '',

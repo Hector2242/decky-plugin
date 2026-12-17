@@ -6,6 +6,8 @@
 
 import type {JSX} from 'react';
 
+import {LOOP_CYCLES, cycled} from '../motion';
+
 /** Where a sprite is drawn and how big its pixels are. */
 interface SpriteOptions {
   /** Offset of the sprite's first column, in art px. */
@@ -189,6 +191,21 @@ const SUPPORTS_COLOR_MIX =
 const BAND_1 = SUPPORTS_COLOR_MIX
   ? 'color-mix(in srgb, var(--ac-primary) 33%, var(--ac-secondary))'
   : 'var(--ac-secondary)';
+// A stepped loop, its keyframes `cycled`: `seconds` is one cycle.
+const loop =
+  (name: string) =>
+  (seconds: number, delay = '0s'): string =>
+    `${name} ${seconds * LOOP_CYCLES}s steps(1, end) ${delay} infinite`;
+
+/**
+ * The animation of a two-frame sprite's frame: on show for the first half of
+ * every `seconds`. The other frame runs half of that behind.
+ */
+export const flap = loop('ac-px-flap');
+
+/** The animation of a star layer that dims twice every `seconds`. */
+export const blink = loop('ac-px-blink');
+
 const BAND_2 = SUPPORTS_COLOR_MIX
   ? 'color-mix(in srgb, var(--ac-primary) 67%, var(--ac-secondary))'
   : 'var(--ac-primary)';
@@ -219,13 +236,20 @@ export const PIXEL_BASE = `
   .ac-px-decoration span { position: absolute; display: block; }
   .ac-px-dither { left: 0; right: 0; height: 4px; }
   .ac-px-spr { width: 0; height: 0; }
-  @keyframes ac-px-flap { 0% { opacity: 1; } 50% { opacity: 0; } }
+  @keyframes ac-px-flap {
+    ${cycled([
+      [0, 'opacity: 1;'],
+      [50, 'opacity: 0;'],
+    ])}
+  }
   @keyframes ac-px-blink {
-    0%  { opacity: 1; }
-    30% { opacity: 0.35; }
-    45% { opacity: 1; }
-    70% { opacity: 0.5; }
-    85% { opacity: 1; }
+    ${cycled([
+      [0, 'opacity: 1;'],
+      [30, 'opacity: 0.35;'],
+      [45, 'opacity: 1;'],
+      [70, 'opacity: 0.5;'],
+      [85, 'opacity: 1;'],
+    ])}
   }
   @keyframes ac-px-drift { to { translate: -292px 0; } }`;
 
@@ -242,10 +266,19 @@ interface FallingOptions {
   area: {x: [number, number]; y: [number, number]};
   /** Seconds per fall. */
   cycle: [number, number];
-  /** Travel per step in CSS px (multiples of 2). */
+  /** The fall is `steps` times this, in CSS px (multiples of 2). */
   vector: [number, number];
   steps: number;
 }
+
+// Falls in one iteration of a falling sprite (see LOOP_CYCLES). A fall ends just
+// short of the next one's start: the sprite goes back to the top unseen.
+const FALLS = 3;
+const FALL_END = 0.999;
+// How far a falling sprite sways to either side of its path, CSS px, and the
+// points the sway is drawn through.
+const SWAY = 3;
+const SWAY_POINTS = 16;
 
 /** Markup and CSS of a falling-sprite layer. */
 interface FallingSprites {
@@ -257,7 +290,10 @@ interface FallingSprites {
   full: string;
 }
 
-/** Builds sprites that flutter while falling in hard steps. */
+/**
+ * Builds sprites that flutter while they fall: a steady glide along `vector`
+ * with a slow sway of their own across it.
+ */
 export function fallingSprites(options: FallingOptions): FallingSprites {
   const random = seeded(options.seed);
   const [x0, x1] = options.area.x;
@@ -282,11 +318,11 @@ export function fallingSprites(options: FallingOptions): FallingSprites {
     return `
       .ac-px-${name}-a${p} {
         box-shadow: ${a};
-        animation: ac-px-flap 0.6s steps(1, end) infinite;
+        animation: ${flap(0.6)};
       }
       .ac-px-${name}-b${p} {
         box-shadow: ${b};
-        animation: ac-px-flap 0.6s steps(1, end) -0.3s infinite;
+        animation: ${flap(0.6, '-0.3s')};
       }`;
   });
   const startRules = sprites.map(
@@ -294,11 +330,30 @@ export function fallingSprites(options: FallingOptions): FallingSprites {
       .ac-decoration .ac-px-${name}-${i + 1} {
         left: ${sprite.x}px;
         top: ${sprite.y}px;
-        --ac-pt-t: ${sprite.cycle}s;
+        --ac-pt-t: ${Math.round(sprite.cycle * FALLS * 10) / 10}s;
         --ac-pt-d: ${sprite.delay}s;
       }`,
   );
-  const [stepX, stepY] = options.vector;
+  const [fallX, fallY] = options.vector.map((step) => step * options.steps);
+  const length = Math.hypot(fallX, fallY);
+  // A fall is a glide along the vector, swaying twice across it.
+  const falls = [...Array(FALLS).keys()].flatMap((n) => {
+    const at = (share: number): string =>
+      `${Math.round(((n + share) / FALLS) * 1e5) / 1e3}%`;
+    const path = [...Array(SWAY_POINTS + 1).keys()].map((k) => {
+      const share = k / SWAY_POINTS;
+      const sway = (SWAY * Math.sin(share * 4 * Math.PI)) / length;
+      const x = Math.round((fallX * share - fallY * sway) * 10) / 10;
+      const y = Math.round((fallY * share + fallX * sway) * 10) / 10;
+      return `${at(share * FALL_END)} { translate: ${x}px ${y}px; }`;
+    });
+    return [
+      `${at(0)} { opacity: 0; }`,
+      `${at(0.06)}, ${at(0.85)} { opacity: 1; }`,
+      `${at(FALL_END)} { opacity: 0; }`,
+      ...path,
+    ];
+  });
 
   return {
     markup: () =>
@@ -317,16 +372,11 @@ export function fallingSprites(options: FallingOptions): FallingSprites {
       ${startRules.join('\n')}`,
     full: `
       .ac-px-${name} {
-        animation: ac-px-fall-${name} var(--ac-pt-t) steps(${options.steps}, end) var(--ac-pt-d) infinite;
+        animation: ac-px-fall-${name} var(--ac-pt-t) linear var(--ac-pt-d) infinite;
       }
       @keyframes ac-px-fall-${name} {
-        0%   { translate: 0 0; opacity: 0; }
-        6%   { opacity: 1; }
-        85%  { opacity: 1; }
-        100% {
-          translate: ${stepX * options.steps}px ${stepY * options.steps}px;
-          opacity: 0;
-        }
+        ${falls.join('\n')}
+        100% { translate: 0 0; opacity: 0; }
       }`,
   };
 }
@@ -365,7 +415,7 @@ export function twinkleStars(
       .ac-decoration .ac-px-tw-${i + 1} {
         left: ${x}px;
         top: ${y}px;
-        --ac-tw-t: ${cycle}s;
+        --ac-tw-t: ${cycle * LOOP_CYCLES}s;
         --ac-tw-d: ${phase}s;
       }`,
   );
@@ -395,19 +445,25 @@ export function twinkleStars(
         animation: ac-px-tips ${timing};
       }
       @keyframes ac-px-core {
-        0%  { opacity: 0.55; }
-        45% { opacity: 1; }
-        75% { opacity: 0.8; }
+        ${cycled([
+          [0, 'opacity: 0.55;'],
+          [45, 'opacity: 1;'],
+          [75, 'opacity: 0.8;'],
+        ])}
       }
       @keyframes ac-px-arms {
-        0%  { opacity: 0; }
-        45% { opacity: 1; }
-        72% { opacity: 0; }
+        ${cycled([
+          [0, 'opacity: 0;'],
+          [45, 'opacity: 1;'],
+          [72, 'opacity: 0;'],
+        ])}
       }
       @keyframes ac-px-tips {
-        0%  { opacity: 0; }
-        52% { opacity: 1; }
-        62% { opacity: 0; }
+        ${cycled([
+          [0, 'opacity: 0;'],
+          [52, 'opacity: 1;'],
+          [62, 'opacity: 0;'],
+        ])}
       }
       ${placed.join('\n')}`;
   return {

@@ -8,6 +8,7 @@ import {
   fireballFrames,
   rowsSprite,
 } from './decorations/pixel_art';
+import {RELEASED_REVEALS} from './reveal_released';
 import type {EntranceStyle, TrophyReveal} from './settings';
 
 /**
@@ -21,7 +22,8 @@ export interface MotionParts {
   reduced: string;
 }
 
-interface EntranceMotion {
+/** One entrance style: its entrance and the exit that goes with it. */
+export interface EntranceMotion {
   /** Animations on .ac-card. */
   card: string[];
   /** Keyframes and child rules for the entrance (live and preview). */
@@ -90,7 +92,8 @@ const SUPPORTS_LINEAR_EASING =
 
 // Older Steam clients lack linear(): fall back to an ease-out of similar
 // length. It never overshoots, so Slide cannot run past the window edge.
-function spring(options: SpringOptions): SpringTiming {
+/** A spring as CSS timing, or an ease-out of similar length without linear(). */
+export function spring(options: SpringOptions): SpringTiming {
   if (SUPPORTS_LINEAR_EASING) return springEasing(options);
   return {
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
@@ -101,7 +104,6 @@ function spring(options: SpringOptions): SpringTiming {
 const SPRING = {
   slide: spring({visualDuration: 0.45, bounce: 0.12}),
   drop: spring({visualDuration: 0.5, bounce: 0.22}),
-  pop: spring({visualDuration: 0.35, bounce: 0.5}),
   flip: spring({visualDuration: 0.5, bounce: 0.3}),
 };
 
@@ -111,6 +113,13 @@ const ACCELERATE = 'cubic-bezier(0.4, 0, 1, 1)';
 const ACCELERATE_HARD = 'cubic-bezier(0.55, 0, 1, 0.45)';
 const DECELERATE = 'cubic-bezier(0, 0.55, 0.45, 1)';
 const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+// The small move against the exit's direction that some exits open with.
+const GATHER = 'cubic-bezier(0.3, 0, 0.5, 1)';
+// An exit's fade, spread over its length: with the movement's own easing it
+// all fell in the last frames and the card seemed to be cut off. From `at`%
+// the rest of the fade runs evenly.
+const FADE_FROM = (at: number, opacity: number): string =>
+  `${at}% { opacity: ${opacity}; animation-timing-function: linear; }`;
 // Unfold's disc around the icon; --ac-disc-x/-y/-r follow the compact or a
 // custom layout.
 const DISC_CLIP =
@@ -119,11 +128,21 @@ const DISC_CLIP =
 const OPEN_CLIP = 'inset(-48px round var(--ac-radius))';
 // Moves the card so its icon disc sits at the card's centre.
 const DISC_AT_CENTER = 'calc(50% - var(--ac-disc-x))';
+// Entrance animations on the content fill backwards only: one still in effect
+// when the exit animates the same property takes both off the compositor.
 const TEXT_RISE =
-  'ac-text-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 700ms both';
+  'ac-text-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) 700ms backwards';
+// Retro moves in steps of 33.3ms: two frames at 60 Hz, three at 90 Hz, so
+// every step is held equally long on both Decks.
+const RETRO_STEP_MS = 100 / 3;
+const RETRO_ACROSS = 6;
+const RETRO_DOWN = 7;
+const RETRO_MS = Math.round((RETRO_ACROSS + RETRO_DOWN) * RETRO_STEP_MS);
+const RETRO_TURN =
+  Math.round((RETRO_ACROSS / (RETRO_ACROSS + RETRO_DOWN)) * 1000) / 10;
+const RETRO_CLEAR_MS = Math.round(3 * RETRO_STEP_MS);
 // Retro keeps the icon and text hidden until its box has opened.
-const RETRO_MS = 420;
-const RETRO_SHOW = `ac-retro-show ${RETRO_MS}ms steps(1, end) both`;
+const RETRO_SHOW = `ac-retro-show ${RETRO_MS}ms steps(1, end) backwards`;
 
 // Vertical travel (--ac-fall) goes toward the nearest screen edge and stays
 // inside the toast window: a centred card has ~21px on either side, a compact
@@ -164,7 +183,7 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
         9%  { opacity: 1; }
         15% { scale: 1.1; animation-timing-function: ease-in-out; }
         21% { scale: 1; }
-        34% {
+        28% {
           translate: ${DISC_AT_CENTER} 0;
           clip-path: ${DISC_CLIP};
           animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
@@ -191,7 +210,7 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
       ${LIVE_TOAST} .ac-in-unfold .ac-text {
         animation:
           ${TEXT_RISE},
-          ac-text-out 140ms ${ACCELERATE} ${AT_EXIT} forwards;
+          ac-text-out 200ms ${ACCELERATE} calc(${AT_EXIT} - 120ms) forwards;
       }
       @keyframes ac-text-out {
         to { opacity: 0; transform: translateY(-12px); }
@@ -242,10 +261,16 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
         from { transform: rotate(0turn); opacity: 1; }
         to   { transform: rotate(1turn); opacity: 0; }
       }`,
-    exit: `ac-out-drop 280ms ${ACCELERATE}`,
+    exit: 'ac-out-drop 400ms',
     exitRules: `
       @keyframes ac-out-drop {
-        to {
+        0% {
+          transform: translateY(0);
+          opacity: 1;
+          animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.6);
+        }
+        ${FADE_FROM(40, 0.85)}
+        100% {
           transform: translateY(calc(var(--ac-fall) * var(--ac-side)));
           opacity: 0;
         }
@@ -258,33 +283,57 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
     ],
     enter: `
       @keyframes ac-in-slide {
-        from { translate: calc(var(--ac-dx) * 115%) calc(var(--ac-dy) * 115%); }
+        from { translate: calc(var(--ac-dx) * 115%) calc(var(--ac-dy) * var(--ac-fall)); }
         to   { translate: 0 0; }
       }`,
-    exit: `ac-out-slide 320ms ${ACCELERATE_HARD}`,
+    exit: 'ac-out-slide 420ms',
+    // From the side the card leaves the window whole. A centred one has only
+    // --ac-fall of room (its own height was sliced by the window), so it fades.
     exitRules: `
+      .ac-toast[data-edge~="center"] { --ac-slide-mid: 0.75; --ac-slide-end: 0; }
       @keyframes ac-out-slide {
-        to {
-          transform: translate(calc(var(--ac-dx) * 115%), calc(var(--ac-dy) * 115%));
+        0% {
+          transform: translate(0, 0);
+          opacity: 1;
+          animation-timing-function: ${GATHER};
+        }
+        20% {
+          transform: translate(calc(var(--ac-dx) * -4px), calc(var(--ac-dy) * -3px));
+          opacity: 1;
+          animation-timing-function: ${ACCELERATE_HARD};
+        }
+        60% { opacity: var(--ac-slide-mid, 1); animation-timing-function: linear; }
+        100% {
+          transform: translate(calc(var(--ac-dx) * 115%), calc(var(--ac-dy) * var(--ac-fall)));
+          opacity: var(--ac-slide-end, 1);
         }
       }`,
   },
   pop: {
-    card: [
-      'ac-fade-in 140ms ease-out both',
-      `ac-in-pop ${SPRING.pop.durationMs}ms ${SPRING.pop.easing} both`,
-    ],
-    enter: '@keyframes ac-in-pop { from { scale: 0.5; } to { scale: 1; } }',
-    exit: `ac-out-pop 220ms ${ACCELERATE}`,
+    card: ['ac-fade-in 90ms ease-out both', 'ac-in-pop 340ms both'],
+    enter: `
+      @keyframes ac-in-pop {
+        0%   { scale: 0.6; animation-timing-function: cubic-bezier(0.3, 0.45, 0.5, 1); }
+        44%  { scale: 1.06; animation-timing-function: cubic-bezier(0.4, 0, 0.35, 1); }
+        94%, 100% { scale: 1; }
+      }`,
+    exit: 'ac-out-pop 320ms',
     exitRules: `
       @keyframes ac-out-pop {
-        to { transform: scale(0.82); opacity: 0; }
+        0% { transform: scale(1); opacity: 1; animation-timing-function: ${GATHER}; }
+        24% {
+          transform: scale(1.03);
+          opacity: 1;
+          animation-timing-function: cubic-bezier(0.45, 0, 0.9, 0.6);
+        }
+        ${FADE_FROM(66, 0.6)}
+        100% { transform: scale(0.84); opacity: 0; }
       }`,
   },
   // Gravity toward the nearest screen edge: two decaying bounces with squash
   // and stretch; the exit hops away from the edge, then falls toward it.
   bounce: {
-    card: ['ac-in-bounce 950ms both'],
+    card: ['ac-in-bounce 900ms both'],
     enter: `
       .ac-in-bounce { transform-origin: 50% calc(50% - 50% * var(--ac-side)); }
       @keyframes ac-in-bounce {
@@ -295,55 +344,64 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
           animation-timing-function: ${ACCELERATE_HARD};
         }
         8% { opacity: 1; }
-        34% {
+        28% {
           translate: 0 0;
           scale: 1.06 0.9;
           animation-timing-function: ${DECELERATE};
         }
-        52% {
+        44% {
           translate: 0 calc(var(--ac-fall) * 0.35 * var(--ac-side));
           scale: 0.98 1.03;
           animation-timing-function: ${ACCELERATE_HARD};
         }
-        68% {
+        60% {
           translate: 0 0;
           scale: 1.03 0.95;
           animation-timing-function: ${DECELERATE};
         }
-        80% {
+        70% {
           translate: 0 calc(var(--ac-fall) * 0.12 * var(--ac-side));
           scale: 1 1;
           animation-timing-function: ${ACCELERATE_HARD};
         }
-        90%  { translate: 0 0; scale: 1.01 0.98; }
+        78%  { translate: 0 0; scale: 1.01 0.98; }
         100% { opacity: 1; translate: 0 0; scale: 1 1; }
       }`,
-    exit: 'ac-out-bounce 420ms',
+    exit: 'ac-out-bounce 460ms',
     exitRules: `
       @keyframes ac-out-bounce {
-        0% { transform: none; animation-timing-function: ${DECELERATE}; }
+        0% {
+          transform: none;
+          opacity: 1;
+          animation-timing-function: ${DECELERATE};
+        }
         30% {
           transform: translateY(calc(var(--ac-fall) * -0.35 * var(--ac-side)))
             scale(1.02, 0.98);
           animation-timing-function: ${ACCELERATE_HARD};
         }
+        52% { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.9, 0.7); }
         100% {
-          transform: translateY(calc(var(--ac-fall) * var(--ac-side)));
+          transform: translateY(calc(var(--ac-fall) * var(--ac-side)))
+            scale(0.98, 1.03);
           opacity: 0;
         }
       }`,
   },
   fade: {
-    card: [`ac-in-fade 520ms ${EASE_OUT} both`],
+    card: ['ac-in-fade 520ms cubic-bezier(0.3, 0.6, 0.5, 1) both'],
     enter: `
       @keyframes ac-in-fade {
-        from { opacity: 0; filter: blur(10px); scale: 1.05; }
-        to   { opacity: 1; filter: none; scale: 1; }
+        0%   { opacity: 0; filter: blur(10px); scale: 1.05; }
+        40%  { filter: blur(0px); }
+        55%  { opacity: 1; scale: 1; }
+        100% { opacity: 1; filter: none; scale: 1; }
       }`,
-    exit: `ac-out-fade 320ms ${ACCELERATE}`,
+    exit: 'ac-out-fade 380ms cubic-bezier(0.4, 0, 0.6, 1)',
     exitRules: `
       @keyframes ac-out-fade {
-        to { opacity: 0; filter: blur(8px); transform: scale(0.97); }
+        82% { opacity: 0; filter: blur(8px); }
+        100% { opacity: 0; filter: blur(8px); transform: scale(0.97); }
       }`,
   },
   // A sign hinged on the edge nearest the screen's: swings in, then flips away.
@@ -358,11 +416,22 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
         from { transform: perspective(700px) rotateX(calc(var(--ac-side) * 100deg)); }
         to   { transform: perspective(700px) rotateX(0deg); }
       }`,
-    exit: `ac-out-flip 340ms ${ACCELERATE_HARD}`,
+    exit: 'ac-out-flip 420ms',
     exitRoot: 'transform-origin: 50% calc(50% - 50% * var(--ac-side));',
     exitRules: `
       @keyframes ac-out-flip {
-        to {
+        0% {
+          transform: perspective(700px) rotateX(0deg);
+          opacity: 1;
+          animation-timing-function: ${GATHER};
+        }
+        18% {
+          transform: perspective(700px) rotateX(calc(var(--ac-side) * 8deg));
+          animation-timing-function: cubic-bezier(0.35, 0, 0.8, 0.75);
+        }
+        ${FADE_FROM(45, 1)}
+        94% { opacity: 0; }
+        100% {
           transform: perspective(700px) rotateX(calc(var(--ac-side) * -95deg));
           opacity: 0;
         }
@@ -375,25 +444,33 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
     enter: `
       .ac-in-retro .ac-icon, .ac-in-retro .ac-text { animation: ${RETRO_SHOW}; }
       @keyframes ac-in-retro {
-        0%   { scale: 0.04 0.06; animation-timing-function: steps(4, end); }
-        45%  { scale: 1 0.06; animation-timing-function: steps(4, end); }
+        0% {
+          scale: 0.04 0.06;
+          animation-timing-function: steps(${RETRO_ACROSS}, end);
+        }
+        ${RETRO_TURN}% {
+          scale: 1 0.06;
+          animation-timing-function: steps(${RETRO_DOWN}, end);
+        }
         100% { scale: 1 1; }
       }
       @keyframes ac-retro-show { from { opacity: 0; } to { opacity: 1; } }`,
-    exit: 'ac-out-retro 300ms',
+    exit: `ac-out-retro ${RETRO_MS}ms`,
     exitRules: `
       ${LIVE_TOAST} .ac-in-retro .ac-icon, ${LIVE_TOAST} .ac-in-retro .ac-text {
-        animation: ${RETRO_SHOW}, ac-retro-clear 1ms ${AT_EXIT} forwards;
+        animation:
+          ${RETRO_SHOW},
+          ac-retro-clear ${RETRO_CLEAR_MS}ms steps(3, end) calc(${AT_EXIT} - ${RETRO_CLEAR_MS}ms) forwards;
       }
       @keyframes ac-retro-clear { to { opacity: 0; } }
       @keyframes ac-out-retro {
         0% {
           transform: scale(1, 1);
-          animation-timing-function: steps(3, end);
+          animation-timing-function: steps(${RETRO_DOWN}, end);
         }
-        55% {
+        ${100 - RETRO_TURN}% {
           transform: scale(1, 0.06);
-          animation-timing-function: steps(3, end);
+          animation-timing-function: steps(${RETRO_ACROSS}, end);
         }
         99%  { transform: scale(0.04, 0.06); opacity: 1; }
         100% { transform: scale(0.04, 0.06); opacity: 0; }
@@ -401,18 +478,96 @@ const ENTRANCES: Record<EntranceStyle, EntranceMotion> = {
   },
 };
 
-const PLAIN_EXIT = 'ac-out 300ms ease-in';
+const PLAIN_EXIT = 'ac-out 360ms cubic-bezier(0.4, 0, 0.6, 1)';
 const PLAIN_EXIT_KEYFRAMES = `
   @keyframes ac-out {
     to {
       opacity: 0;
-      transform: translate(calc(var(--ac-dx) * 20px), calc(var(--ac-dy) * 20px));
+      transform: translate(calc(var(--ac-dx) * 20px), calc(var(--ac-dy) * var(--ac-fall)));
     }
   }`;
 
-/** Returns the CSS for an entrance (or none) and its matching exit. */
-export function motionCss(style: EntranceStyle | null): MotionParts {
-  const entrance = style ? ENTRANCES[style] : null;
+/**
+ * Cycles of a short loop that one iteration of its animation holds. Every
+ * restart of a looping CSS animation wakes the main thread: React listens for
+ * animationiteration, so Chrome stops by for each one, and a scene of short
+ * loops kept it busy on most frames.
+ */
+export const LOOP_CYCLES = 8;
+
+/**
+ * Keyframes that run a loop's frames (percent, declarations) LOOP_CYCLES times
+ * over; its animation lasts LOOP_CYCLES times one cycle.
+ */
+export function cycled(frames: Array<[number, string]>): string {
+  return [...Array(LOOP_CYCLES).keys()]
+    .flatMap((n) =>
+      frames.map(
+        ([at, body]) => `${(n * 100 + at) / LOOP_CYCLES}% { ${body} }`,
+      ),
+    )
+    .join('\n');
+}
+
+/** An animation in a sprite sheet: its first frame and its frames' times. */
+export interface SheetTag {
+  from: number;
+  durations: readonly number[];
+}
+
+/**
+ * Keyframes that move a sprite sheet's strip (columns x rows frames, each the
+ * size of its window) through a tag's frames, holding each for its own time,
+ * and then rest on frame 0, which sheets keep empty, for `restMs`. Run them
+ * with step-end; `ms` is the whole cycle.
+ */
+export function sheetSteps(
+  name: string,
+  columns: number,
+  rows: number,
+  tag: SheetTag,
+  restMs = 0,
+): {keyframes: string; ms: number} {
+  const ms = tag.durations.reduce((sum, time) => sum + time, restMs);
+  const at = (elapsed: number): string =>
+    `${Math.round((elapsed / ms) * 100000) / 1000}%`;
+  const show = (frame: number): string =>
+    `translate: ${-(frame % columns) * (100 / columns)}% ${-Math.floor(frame / columns) * (100 / rows)}%;`;
+  let elapsed = 0;
+  const steps = tag.durations.map((time, n) => {
+    const step = `${at(elapsed)} { ${show(tag.from + n)} }`;
+    elapsed += time;
+    return step;
+  });
+  if (restMs > 0) steps.push(`${at(elapsed)} { translate: 0 0; }`);
+  return {
+    keyframes: `@keyframes ${name} { ${steps.join(' ')} 100% { translate: 0 0; } }`,
+    ms,
+  };
+}
+
+/** The entrances with their exits, and the exit of a toast without one. */
+export interface MotionSet {
+  entrances: Record<EntranceStyle, EntranceMotion>;
+  plainExit: string;
+  plainExitKeyframes: string;
+}
+
+const MOTION: MotionSet = {
+  entrances: ENTRANCES,
+  plainExit: PLAIN_EXIT,
+  plainExitKeyframes: PLAIN_EXIT_KEYFRAMES,
+};
+
+/**
+ * Returns the CSS for an entrance (or none) and its matching exit, from
+ * `motion`: today's, or the released set a platinum celebration keeps.
+ */
+export function motionCss(
+  style: EntranceStyle | null,
+  motion: MotionSet = MOTION,
+): MotionParts {
+  const entrance = style ? motion.entrances[style] : null;
   const cardRule = (list: string[]): string =>
     `.ac-card { animation: ${list.length > 0 ? list.join(', ') : 'none'}; }`;
   // !important: the root is GamepadToastPopup's direct child, which Steam
@@ -425,8 +580,8 @@ export function motionCss(style: EntranceStyle | null): MotionParts {
       ${exitRule(entrance.exit, entrance.exitRoot)}
       ${entrance.exitRules}`
     : `${cardRule([])}
-      ${exitRule(PLAIN_EXIT)}
-      ${PLAIN_EXIT_KEYFRAMES}`;
+      ${exitRule(motion.plainExit)}
+      ${motion.plainExitKeyframes}`;
   return {
     always: `
       .ac-toast {
@@ -454,31 +609,42 @@ export function motionCss(style: EntranceStyle | null): MotionParts {
 // The earliest a reveal starts: every entrance has settled (Xbox One opens its
 // pill by ~880 ms).
 const EARLIEST_REVEAL_MS = 1100;
+// The latest: centred alone, the wait for the trophy grows with the display
+// time (5.4 s of a 12 s toast). Long enough to read the toast first.
+const LATEST_REVEAL_MS = 3200;
 const REVEAL_FACE = '.ac-reveal .ac-face';
 const REVEAL_TROPHY = '.ac-reveal .ac-trophy';
 const REVEAL_FX = '.ac-reveal .ac-reveal-fx';
 const ICON_SIZE = 'var(--ac-icon-size)';
 
-// Two faces with hidden backs: the icon turns away while the trophy turns in.
-function flipReveal(
-  degrees: number,
-  durationMs: number,
-  easing: string,
-  start: number,
-): string {
-  const timing = `${durationMs}ms ${easing} ${start}ms both`;
+// Two faces with hidden backs: the icon winds up, lifts off the card as it
+// turns away, and the trophy swings a little past flat before it settles.
+const SPIN_MS = 660;
+// Share of the time (%), the icon's turn (deg), scale and the easing to the
+// next beat; the trophy is the same turn half a revolution behind.
+const SPIN_BEATS: Array<[number, number, number, string]> = [
+  [0, 0, 1, 'cubic-bezier(0.3, 0, 0.4, 1)'],
+  [10, -12, 0.97, 'cubic-bezier(0.5, 0, 0.75, 0.7)'],
+  [44, 90, 1.06, 'cubic-bezier(0.15, 0.5, 0.4, 1)'],
+  [78, 189, 1.02, 'cubic-bezier(0.4, 0, 0.3, 1)'],
+  [100, 180, 1, 'linear'],
+];
+
+function spinReveal(start: number): string {
+  const timing = `${SPIN_MS}ms linear ${start}ms`;
+  const frames = (offset: number): string =>
+    SPIN_BEATS.map(
+      ([at, turn, size, easing]) =>
+        `${at}% { transform: perspective(300px) rotateY(${turn + offset}deg) scale(${size}); animation-timing-function: ${easing}; }`,
+    ).join('\n');
+  // Neither side keeps a transform while it is the one on show: Chrome draws
+  // a transformed layer resampled, half a pixel soft on an odd-height card.
   return `
     ${REVEAL_FACE}, ${REVEAL_TROPHY} { backface-visibility: hidden; }
-    ${REVEAL_FACE} { animation: ac-face-out-${degrees} ${timing}; }
-    ${REVEAL_TROPHY} { animation: ac-face-in-${degrees} ${timing}; }
-    @keyframes ac-face-out-${degrees} {
-      from { transform: perspective(300px) rotateY(0deg); }
-      to   { transform: perspective(300px) rotateY(${degrees}deg); }
-    }
-    @keyframes ac-face-in-${degrees} {
-      from { transform: perspective(300px) rotateY(-${degrees}deg); }
-      to   { transform: perspective(300px) rotateY(0deg); }
-    }`;
+    ${REVEAL_FACE} { animation: ac-face-out-180 ${timing} forwards; }
+    ${REVEAL_TROPHY} { animation: ac-face-in-180 ${timing} backwards; }
+    @keyframes ac-face-out-180 { ${frames(0)} }
+    @keyframes ac-face-in-180 { ${frames(-180)} }`;
 }
 
 /** A data URI of ASCII pixel art; each character in `colors` paints its cells. */
@@ -503,10 +669,11 @@ function layerSteps(
   sizes: string[],
   steps: number,
   fixed = '',
+  at?: number[],
 ): string {
   const frames = [...Array(steps + 1).keys()].map((shown) => {
     const list = sizes.map((size, i) => (i < shown ? size : '0 0'));
-    return `${(shown * 100) / steps}% { ${property}: ${fixed}${list.join(', ')}; }`;
+    return `${at ? at[shown] : (shown * 100) / steps}% { ${property}: ${fixed}${list.join(', ')}; }`;
   });
   return `@keyframes ac-${name} { ${frames.join('\n')} }`;
 }
@@ -587,7 +754,17 @@ function pixelsReveal(start: number): string {
 // The art takes a volley of laser bolts from the right: each burns a glowing
 // scorch mark, with a flash and a kick, then the pixel fireball blows the art
 // away and leaves the trophy standing in the smoke.
-const LASER_GAP_MS = 110;
+// Time from each bolt's impact to the next: the volley builds.
+const LASER_GAPS_MS = [150, 120, 100, 70];
+// Where each impact falls after the first (ms), and the shared clock's one
+// step before the first impact and its length after the last.
+const LASER_AT_MS = LASER_GAPS_MS.reduce<number[]>(
+  (at, gap) => [...at, at[at.length - 1] + gap],
+  [0],
+);
+const LASER_LEAD_MS = 110;
+const LASER_TAIL_MS = 110;
+const FLASH_MS = 50;
 const LASER_FLIGHT_MS = 60;
 const FIREBALL_FRAME_MS = 80;
 const LASER_HITS: Array<[number, number]> = [
@@ -634,19 +811,144 @@ const LASER = rowsSprite(['rRRWWRRr'], {
   W: '#ffd6d6',
 }).join(', ');
 
-const SETTLE_MS = 300;
-// From the first bolt until the trophy has settled.
+// The shared fireball ends in two frames of grey ash; Laser lets them thin
+// out over the trophy instead of hiding it at full strength.
+const ASH_FADE = [0.6, 0.3];
+const SETTLE_MS = 340;
+// From the first bolt until the trophy has settled. The volley is within
+// 30 ms of the released one, so this stays that length and the reveal keeps
+// its start.
 const LASER_MS =
   2 * LASER_FLIGHT_MS +
-  (LASER_HITS.length - 1) * LASER_GAP_MS +
+  4 * 110 +
   fireballFrames().length * FIREBALL_FRAME_MS +
-  SETTLE_MS;
+  300;
 
 function laserReveal(start: number): string {
   const at = (fraction: number, half: number): string =>
     `calc(${ICON_SIZE} * ${fraction} - ${half}px)`;
   const impact = (k: number): number =>
-    start + LASER_FLIGHT_MS + k * LASER_GAP_MS;
+    start + LASER_FLIGHT_MS + LASER_AT_MS[k];
+  const bolts = LASER_HITS.map(
+    ([x, y], k) => `
+      ${REVEAL_FX} i:nth-child(${k + 1}) {
+        z-index: 2;
+        box-shadow: ${LASER};
+        animation: ac-laser-${k} ${LASER_FLIGHT_MS + 10}ms linear ${impact(k) - LASER_FLIGHT_MS}ms both;
+      }
+      @keyframes ac-laser-${k} {
+        0% { opacity: 1; translate: calc(${ICON_SIZE} + 2px) ${at(y, 1)}; }
+        85% { opacity: 1; translate: ${at(x, 0)} ${at(y, 1)}; }
+        100% { opacity: 0; translate: ${at(x, 0)} ${at(y, 1)}; }
+      }`,
+  );
+  // Scorches, flashes and kicks share one clock: step k begins as bolt k - 1
+  // lands, the first a step before the first impact.
+  const steps = LASER_HITS.length + 1;
+  const clockMs =
+    LASER_LEAD_MS + LASER_AT_MS[LASER_HITS.length - 1] + LASER_TAIL_MS;
+  const clock = `${clockMs}ms steps(1, end) ${impact(0) - LASER_LEAD_MS}ms`;
+  const stepAt = (step: number): number =>
+    step === 0 ? 0 : LASER_LEAD_MS + LASER_AT_MS[step - 1];
+  const share = (ms: number): number =>
+    Math.round((ms * 10000) / clockMs) / 100;
+  const flashes = LASER_HITS.map(
+    ([x, y], k) => `
+      ${share(stepAt(k + 1))}% { opacity: 1; translate: ${at(x, 5)} ${at(y, 5)}; }
+      ${share(stepAt(k + 1) + FLASH_MS)}% { opacity: 0; }`,
+  );
+  const kicks = KICKS.slice(0, LASER_HITS.length).map(
+    ([x, y], k) => `
+      ${share(stepAt(k + 1))}% { translate: ${x}px ${y}px; }
+      ${share(stepAt(k + 1) + 55)}% { translate: 0 0; }`,
+  );
+  const scorch = pixelSvg(SCORCH, SCORCH_COLORS);
+  // The fireball starts as the last bolt lands, hides the art and its
+  // scorches at its peak and has burnt away to smoke over the trophy by the
+  // sixth frame.
+  const frames = fireballFrames();
+  const sheet = pixelSvg(
+    [...frames[0].keys()].map((y) => frames.map((frame) => frame[y]).join('')),
+    FIREBALL_COLORS,
+  );
+  // The last flash hands straight into the fireball.
+  const boom = impact(LASER_HITS.length - 1) + FLASH_MS;
+  const gone = boom + 2 * FIREBALL_FRAME_MS;
+  const cleared = boom + frames.length * FIREBALL_FRAME_MS;
+  const fire = [...frames.keys()].slice(1).map((k) => {
+    const ash = ASH_FADE[k - (frames.length - ASH_FADE.length)];
+    return `${Math.round((k * 10000) / frames.length) / 100}% { ${ash === undefined ? '' : `opacity: ${ash}; `}translate: calc(${ICON_SIZE} * ${-k}) 0; }`;
+  });
+  return `
+    ${REVEAL_FACE} {
+      position: relative;
+      z-index: 1;
+      animation: ac-kick ${clock} both, ac-gone 1ms ${gone}ms both;
+    }
+    ${REVEAL_FX} {
+      z-index: 2;
+      animation: ac-fx-life ${cleared - start}ms steps(1, end) ${start}ms forwards;
+    }
+    ${FX_LIFE}
+    ${bolts.join('')}
+    ${REVEAL_FX} i:nth-child(6) {
+      z-index: 3;
+      box-shadow: ${rowsSprite(FLASH, FLASH_COLORS).join(', ')};
+      animation: ac-flash ${clock} both;
+    }
+    ${REVEAL_FX} i:nth-child(7) {
+      z-index: 4;
+      width: calc(${ICON_SIZE} * ${frames.length});
+      height: ${ICON_SIZE};
+      background: ${sheet} 0 0 / 100% 100% no-repeat;
+      opacity: 0;
+      animation: ac-fireball ${frames.length * FIREBALL_FRAME_MS}ms steps(1, end) ${boom}ms forwards;
+    }
+    ${REVEAL_FX} i:nth-child(8) {
+      z-index: 1;
+      width: ${ICON_SIZE};
+      height: ${ICON_SIZE};
+      background-image: ${LASER_HITS.map(() => scorch).join(', ')};
+      background-repeat: no-repeat;
+      background-position: ${LASER_HITS.map(([x, y]) => `${at(x, 10)} ${at(y, 10)}`).join(', ')};
+      animation: ac-scorch ${clock} both, ac-gone 1ms ${gone}ms both;
+    }
+    ${layerSteps(
+      'scorch',
+      'background-size',
+      LASER_HITS.map(() => '20px 20px'),
+      steps,
+      '',
+      [...Array(steps + 1).keys()].map((k) =>
+        k === steps ? 100 : share(stepAt(k)),
+      ),
+    )}
+    ${REVEAL_TROPHY} {
+      /* No fill once settled: a layer left under a finished scale is drawn
+         resampled. */
+      animation: ac-settle ${SETTLE_MS}ms ${EASE_OUT} ${cleared}ms backwards;
+    }
+    @keyframes ac-gone { to { opacity: 0; } }
+    @keyframes ac-fireball {
+      0% { opacity: 1; translate: 0 0; }
+      ${fire.join('\n')}
+      100% { opacity: 0; translate: calc(${ICON_SIZE} * ${1 - frames.length}) 0; }
+    }
+    @keyframes ac-settle { 0% { scale: 0.9; } 55% { scale: 1.04; } 100% { scale: 1; } }
+    @keyframes ac-kick { 0% { translate: 0 0; } ${kicks.join('')} }
+    /* Ends hidden: without a last keyframe it returns to its own opacity and
+       shows in the icon's corner through the fireball. */
+    @keyframes ac-flash { 0% { opacity: 0; } ${flashes.join('')} 100% { opacity: 0; } }`;
+}
+
+// The Laser a non-celebrating platinum toast keeps (guarded by tests/toast.test.mjs).
+const LASER_GAP_OLD_MS = 110;
+const SETTLE_OLD_MS = 300;
+function laserRevealReleased(start: number): string {
+  const at = (fraction: number, half: number): string =>
+    `calc(${ICON_SIZE} * ${fraction} - ${half}px)`;
+  const impact = (k: number): number =>
+    start + LASER_FLIGHT_MS + k * LASER_GAP_OLD_MS;
   const bolts = LASER_HITS.map(
     ([x, y], k) => `
       ${REVEAL_FX} i:nth-child(${k + 1}) {
@@ -663,7 +965,7 @@ function laserReveal(start: number): string {
   // Scorches, flashes and kicks share a clock of one step per bolt, the first
   // a step before the first impact.
   const steps = LASER_HITS.length + 1;
-  const clock = `${steps * LASER_GAP_MS}ms steps(1, end) ${impact(0) - LASER_GAP_MS}ms`;
+  const clock = `${steps * LASER_GAP_OLD_MS}ms steps(1, end) ${impact(0) - LASER_GAP_OLD_MS}ms`;
   const share = (step: number, of = steps): number =>
     Math.round((step * 10000) / of) / 100;
   const flashes = LASER_HITS.map(
@@ -735,7 +1037,9 @@ function laserReveal(start: number): string {
       steps,
     )}
     ${REVEAL_TROPHY} {
-      animation: ac-settle ${SETTLE_MS}ms ${EASE_OUT} ${cleared}ms both;
+      /* No fill once settled: a layer left under a finished scale is drawn
+         resampled. */
+      animation: ac-settle ${SETTLE_OLD_MS}ms ${EASE_OUT} ${cleared}ms backwards;
     }
     @keyframes ac-gone { to { opacity: 0; } }
     @keyframes ac-fireball {
@@ -745,111 +1049,77 @@ function laserReveal(start: number): string {
     }
     @keyframes ac-settle { from { scale: 0.9; } to { scale: 1; } }
     @keyframes ac-kick { 0% { translate: 0 0; } ${kicks.join('')} }
-    @keyframes ac-flash { 0% { opacity: 0; } ${flashes.join('')} }`;
+    /* Ends hidden: without a last keyframe it returns to its own opacity and
+       shows in the icon's corner through the fireball. */
+    @keyframes ac-flash { 0% { opacity: 0; } ${flashes.join('')} 100% { opacity: 0; } }`;
 }
 
-// Blood pours down over the art in columns that race each other, each led by
-// a glossy bulb, until it is covered; then it fades away over the trophy so
-// the red turns into the tier's colors. Shorter toasts play the whole timeline,
-// from the toast's arrival, faster so the trophy still shows before the exit.
-const BLOOD = '#9f0000';
-const POUR_EASE = 'cubic-bezier(0.34, 0.03, 0.76, 0.94)';
-const BULB_PX = 9;
-const TURN_MS = 600;
-const BLOOD_REST_MS = 300;
-// One per `.ac-reveal-fx i`, side by side: left and width (% of the icon),
-// start (ms after the reveal starts) and run (ms).
-const COLUMNS: Array<[number, number, number, number]> = [
-  [0, 12, 0, 1950],
-  [12, 14, 200, 2340],
-  [26, 11, 270, 1560],
-  [37, 13, 290, 2410],
-  [50, 12, 450, 1760],
-  [62, 11, 250, 2150],
-  [73, 14, 330, 2250],
-  [87, 13, 410, 2010],
-];
-const BLOOD_MS =
-  Math.max(...COLUMNS.map(([, , at, run]) => at + run)) + TURN_MS;
-
-function bloodReveal(start: number, durationMs: number): string {
-  const scale = Math.min(1, (durationMs - BLOOD_REST_MS) / (start + BLOOD_MS));
-  const ms = (value: number): number => Math.floor(value * scale);
-  const covered = Math.max(
-    ...COLUMNS.map(([, , at, run]) => ms(start + at) + ms(run)),
-  );
-  // Columns overlap by a pixel so no seam shows between them.
-  const columns = COLUMNS.map(
-    ([left, width, at, run], n) => `
-      ${REVEAL_FX} i:nth-child(${n + 1}) {
-        left: ${left}%;
-        width: calc(${width}% + 1px);
-        animation: ac-blood-pour ${ms(run)}ms ${POUR_EASE} ${ms(start + at)}ms both;
-      }`,
-  );
-  // Each column hangs from above the icon, so sliding it down reads as
-  // pouring; its body stops at the middle of its wider bulb.
-  return `
-    ${REVEAL_TROPHY} {
-      animation: ac-fade-in ${covered}ms steps(1, end) both;
-    }
-    ${REVEAL_FX} {
-      animation: ac-fx-life ${ms(TURN_MS)}ms ease-in-out ${covered}ms both;
-    }
-    ${FX_LIFE}
+// Blood is the released curtain of drips (reveal_released.ts), for every tier:
+// a redesign with sheets and runners was rejected by the user on sight
+// (2026-12-13, "the drip effects were beautiful before").
+const [BLOOD_MS, bloodReveal] = RELEASED_REVEALS.blood;
+// The released drips in a darker red, and nothing else (user, 2026-12-13:
+// "just revert back to the old animation and make it darker"; shaded heads,
+// glossy bulbs and wet streaks were rejected on sight). These two rules repeat
+// the released backgrounds with the colour changed.
+const BLOOD_DARK = '#780000';
+const BLOOD_PAINT = `
     ${REVEAL_FX} i {
-      height: calc(100% + ${BULB_PX}px);
-      background: linear-gradient(${BLOOD} 0 0) 0 0 / 100% calc(100% - ${BULB_PX / 2}px) no-repeat;
+      background: linear-gradient(${BLOOD_DARK} 0 0) 0 0 / 100% calc(100% - 4.5px) no-repeat;
     }
     ${REVEAL_FX} i::before {
-      content: "";
-      position: absolute;
-      left: -15%;
-      bottom: 0;
-      width: 130%;
-      height: ${BULB_PX}px;
-      border-radius: 50%;
       background:
         radial-gradient(circle at 38% 32%, transparent 50%, rgb(255 255 255 / 0.5) 64%, transparent 76%),
-        ${BLOOD};
-    }
-    ${columns.join('')}
-    @keyframes ac-blood-pour { from { translate: 0 -100%; } }`;
-}
+        ${BLOOD_DARK};
+    }`;
 
 // Each reveal's length (ms, from its start until the trophy is at rest) and
 // its CSS for a start time and the toast's display time.
 const REVEALS: Record<
   Exclude<TrophyReveal, 'off' | 'trophy'>,
-  [number, (start: number, durationMs: number) => string]
+  [number, (start: number, durationMs: number, released: boolean) => string]
 > = {
-  spin: [
-    700,
-    (start) => flipReveal(180, 700, 'cubic-bezier(0.45, 0, 0.2, 1)', start),
-  ],
+  spin: [SPIN_MS, spinReveal],
   pixels: [EAT_STEPS * EAT_MS, pixelsReveal],
-  bullets: [LASER_MS, laserReveal],
+  bullets: [
+    LASER_MS,
+    (start, ...rest) =>
+      rest[1] ? laserRevealReleased(start) : laserReveal(start),
+  ],
   blood: [BLOOD_MS, bloodReveal],
 };
+
+// Centred in the display time so the icon and the trophy each show for about
+// half of it, but never before the entrance has settled, and on a long toast
+// no later than LATEST_REVEAL_MS.
+function revealStart(length: number, durationMs: number): number {
+  return Math.min(
+    LATEST_REVEAL_MS,
+    Math.max(EARLIEST_REVEAL_MS, Math.round((durationMs - length) / 2)),
+  );
+}
 
 /**
  * Returns the CSS that turns the icon into its tier trophy. The trophy covers
  * the icon at rest, so every mode ends on it; Blood paces itself to end
- * within `durationMs`, the toast's display time.
+ * within `durationMs`, the toast's display time. `released` gives the reveals
+ * a platinum toast keeps.
  */
 export function revealCss(
   style: TrophyReveal,
   durationMs: number,
+  released = false,
 ): MotionParts {
   // With the trophy alone, the trophy simply covers the icon from the start.
   if (style === 'off' || style === 'trophy') {
     return {always: '', full: '', reduced: ''};
   }
-  const [length, css] = REVEALS[style];
-  // Centred in the display time so the icon and the trophy each show for
-  // about half of it, but never before the entrance has settled.
-  const startOf = (ms: number): number =>
-    Math.max(EARLIEST_REVEAL_MS, Math.round((durationMs - ms) / 2));
+  // A platinum toast keeps the Spin and Blood it was signed off with.
+  const [length, css] =
+    released && (style === 'spin' || style === 'blood')
+      ? RELEASED_REVEALS[style]
+      : REVEALS[style];
+  const startOf = (ms: number): number => revealStart(ms, durationMs);
   return {
     always: `
       .ac-reveal { --ac-icon-size: 48px; }
@@ -866,7 +1136,9 @@ export function revealCss(
         pointer-events: none;
       }
       .ac-reveal-fx i { position: absolute; left: 0; top: 0; width: 0; height: 0; }`,
-    full: css(startOf(length), durationMs),
+    full:
+      css(startOf(length), durationMs, released) +
+      (style === 'blood' && !released ? BLOOD_PAINT : ''),
     reduced: `${REVEAL_TROPHY} { animation: ac-fade-in 300ms ease-out ${startOf(300)}ms both; }`,
   };
 }

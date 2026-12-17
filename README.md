@@ -45,12 +45,31 @@ your Primary and Secondary colors, so if you change them, the whole scene change
 
 Toasts show what share of players have the achievement and turn it into a trophy: gold under 15%,
 silver under 50% and bronze for the rest. Platinum is saved for the achievement that completes a
-game (100%), like on PlayStation. Gold and platinum also get a ring of light and a glow. Halfway
-through the toast, the achievement icon turns into its trophy, so each gets about half the time on
-screen, and you can choose how: it can spin, get eaten from corner
+game (100%), like on PlayStation. Every trophy glows in its own metal for as long as its toast is
+up: **Trophy Glow** sets how much (Off, Subtle, Classic or Brilliant). Platinum takes the same glow
+around its icon on top of the white glow its card always has. Gold also has a light that travels
+around its icon; **Icon Light Trace** switches that light off, along with the pass the PlayStation
+entrance makes around the icon (platinum keeps its ring). The
+achievement icon then turns into its trophy: halfway through a short toast, and about three seconds
+in on a longer one, so the trophy never keeps you waiting. You can choose how: it can spin, get eaten from corner
 to corner by a swarm of little pixel aliens, get blasted by lasers and blown apart in a pixel explosion
-or drown in dripping blood that slowly turns into the colors of its tier. **Show trophy only** skips the icon and shows the trophy right away. You can switch the reveal or the tiers off, and both choices stay put when you switch presets. When you make progress on an achievement
-without unlocking it yet, the toast shows a progress bar instead of the description.
+or drown in dripping blood that slowly turns into the colors of its tier. **Show trophy only** skips the icon and shows the trophy right away. You can switch the reveal or the tiers off, and both choices stay put when you switch presets.
+
+The platinum gets its own moment whenever a reveal is on: the toast arrives as usual, then all of
+it is pulled into a single point of light (its words, its artwork, and the card itself, crushed
+to a line). The point has to hold it all for a couple of seconds, a mass of light heaving against its shell harder and faster, until it bursts and the toast comes back platinum,
+with a jewelled platinum chalice growing white-hot out of the light in the middle. The chalice then takes the icon's
+place, with a brighter platinum glow. It stays on screen for at least 12 seconds, and with
+Steam's Reduce Motion it simply fades over. When you make progress on an achievement
+without unlocking it yet, the toast is labelled **Progress** and shows a progress bar instead of the
+description. It keeps its tier's colors and rarity, but only an unlock gets the tier's name and its trophy.
+
+An unlock never waits behind progress. Steam shows one toast at a time, so when an achievement
+unlocks, its toast moves ahead of any progress toasts that are still waiting, and progress for that
+same achievement is dropped as out of date. A progress toast that is on screen fades out to make
+room: if it belongs to another achievement and you had less than 2.5 seconds to read it, it comes
+back after the unlock (and plays its sound again). Unlocks never interrupt each other, and with no
+unlock waiting a progress toast stays for its whole time.
 
 ## Make it yours
 
@@ -66,6 +85,10 @@ without anything piling up in your notification tray.
 
 Toasts play their full animations by default, even with Reduce Motion on in Steam (Settings ›
 Accessibility). Turn off **Animate anyway** in the plugin if you'd rather have them fade gently.
+
+If a toast ever goes missing, the plugin's log tells you where: every achievement notification
+leaves a line as Steam hands it over, as it is shown, as its trophy lands and as it leaves
+(`~/homebrew/logs/Achievement Customizer/`, lines starting with `toast #`). Nothing leaves the Deck.
 
 ## Achievement Creation
 

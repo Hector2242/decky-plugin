@@ -51,6 +51,7 @@ const TROPHY_REVEALS = [
   'bullets',
   'blood',
 ] as const;
+const TIER_GLOWS = ['off', 'subtle', 'classic', 'brilliant'] as const;
 const POSITIONS = [
   'top-left',
   'top-center',
@@ -77,6 +78,8 @@ export type EntranceStyle = (typeof ENTRANCE_STYLES)[number];
 export type TrophyReveal = (typeof TROPHY_REVEALS)[number];
 /** Where on screen Steam's toast window sits, as "vertical-horizontal". */
 export type ToastPosition = (typeof POSITIONS)[number];
+/** How strongly a bronze, silver or gold trophy glows. */
+export type TierGlow = (typeof TIER_GLOWS)[number];
 
 /** Everything a preset sets: the look of the toast. */
 interface PresetValues {
@@ -189,6 +192,18 @@ export interface ThemeSettings extends PresetLook {
   rarityEffects: boolean;
   /** How the icon turns into its trophy. A preference, so presets never set it. */
   trophyReveal: TrophyReveal;
+  /**
+   * How strongly a trophy glows, for as long as its toast is up. Platinum
+   * takes the icon's glow on top of its own card glow. A preference, so
+   * presets never set it.
+   */
+  tierGlow: TierGlow;
+  /**
+   * The light that travels around the achievement icon (gold trophies, the
+   * PlayStation entrance's pass). A preference, so presets never set it;
+   * platinum keeps its own.
+   */
+  iconTrace: boolean;
   /**
    * Full animations even when Steam's Reduce Motion is on. A preference, so
    * presets never set it.
@@ -418,6 +433,8 @@ export const DEFAULT_SETTINGS: ThemeSettings = {
   position: 'bottom-right',
   rarityEffects: true,
   trophyReveal: 'spin',
+  tierGlow: 'classic',
+  iconTrace: true,
   ignoreReducedMotion: true,
   screenshotOnUnlock: false,
   ...builtInLook('xbox'),
@@ -541,6 +558,14 @@ export const REVEAL_OPTIONS = [
   {data: 'blood', label: 'Blood Drip'},
 ];
 
+/** Trophy glow dropdown entries. */
+export const TIER_GLOW_OPTIONS = [
+  {data: 'off', label: 'Off'},
+  {data: 'subtle', label: 'Subtle'},
+  {data: 'classic', label: 'Classic'},
+  {data: 'brilliant', label: 'Brilliant'},
+];
+
 /** Toast position dropdown entries. */
 export const POSITION_OPTIONS = [
   {data: 'top-left', label: 'Top Left'},
@@ -619,6 +644,18 @@ function evenPx(value: number): number {
   return Math.round(value / 2) * 2;
 }
 
+/**
+ * The largest a part can be on a card of this height. The icon and the badge
+ * are as tall as they are wide: no taller than the card's inside, or they hang
+ * out of it (a short card with a large icon).
+ */
+export function maxSize(height: number, part: LayoutPart): number {
+  const most = SIZE_RANGE[part][1];
+  return part === 'icon' || part === 'badge'
+    ? Math.min(most, height - 2 * CARD_BORDER)
+    : most;
+}
+
 /** Clamps a layout's numbers and keeps every part inside the card. */
 export function sanitizeLayout(raw: unknown): ToastLayout {
   const input = fieldsOf(raw);
@@ -633,7 +670,13 @@ export function sanitizeLayout(raw: unknown): ToastLayout {
   for (const part of LAYOUT_PARTS) {
     const value = fieldsOf(input[part]);
     const fallback = DEFAULT_LAYOUT[part];
-    const size = clampNumber(value.size, ...SIZE_RANGE[part], fallback.size);
+    const most = maxSize(height, part);
+    const size = clampNumber(
+      value.size,
+      SIZE_RANGE[part][0],
+      most,
+      Math.min(fallback.size, most),
+    );
     layout[part] = {
       x: evenPx(clampNumber(value.x, 0, INNER_WIDTH, fallback.x)),
       y: evenPx(clampNumber(value.y, 0, height, fallback.y)),
@@ -670,13 +713,18 @@ export function maxPosition(
   return {x: even(x), y: even(y)};
 }
 
+/** Cuts text to `max` whole characters: slicing through an emoji leaves half of it. */
+export function clip(text: string, max: number): string {
+  return [...text].slice(0, max).join('');
+}
+
 /** Longest custom label; the line shows about 30 characters. */
 export const MAX_LABEL = 40;
 
 function sanitizeLabels(raw: unknown): TrophyLabels {
   const input = fieldsOf(raw);
   const label = (value: unknown): string =>
-    typeof value === 'string' ? value.slice(0, MAX_LABEL) : '';
+    typeof value === 'string' ? clip(value, MAX_LABEL) : '';
   return {
     none: label(input.none),
     bronze: label(input.bronze),
@@ -738,7 +786,7 @@ function sanitizeUserPresets(raw: unknown): UserPreset[] {
       id: id as UserPresetId,
       name:
         typeof name === 'string' && name.trim()
-          ? name.trim().slice(0, MAX_PRESET_NAME)
+          ? clip(name.trim(), MAX_PRESET_NAME).trim()
           : 'My preset',
       ...sanitizeLook(fields),
     });
@@ -781,6 +829,8 @@ export function sanitizeSettings(
       TROPHY_REVEALS,
       defaults.trophyReveal,
     ),
+    tierGlow: safeChoice(input.tierGlow, TIER_GLOWS, defaults.tierGlow),
+    iconTrace: safeBoolean(input.iconTrace, defaults.iconTrace),
     position: safeChoice(input.position, POSITIONS, defaults.position),
     ignoreReducedMotion: safeBoolean(
       input.ignoreReducedMotion,
@@ -1030,6 +1080,22 @@ export function relativeLuminance(hex: string): number {
 /** Whether text laid over this color has to be dark (luminance above 0.55). */
 export function isLightColor(hex: string): boolean {
   return relativeLuminance(hex) > 0.55;
+}
+
+/**
+ * Whether an unlock plays the platinum celebration: it completes its game and
+ * trophy tiers with a trophy reveal are on.
+ */
+export function celebratesPlatinum(
+  settings: ThemeSettings,
+  achievement: {achieved: boolean; completesGame?: boolean},
+): boolean {
+  return (
+    settings.rarityEffects &&
+    settings.trophyReveal !== 'off' &&
+    achievement.achieved &&
+    achievement.completesGame === true
+  );
 }
 
 /** Event main.py sends with the stored settings after every save. */

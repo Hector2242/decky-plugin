@@ -46,6 +46,7 @@ import {
   DEFAULT_LAYOUT,
   HEIGHT_RANGE,
   LAYOUT_PARTS,
+  clip,
   MAX_LABEL,
   MAX_PRESET_NAME,
   MAX_USER_PRESETS,
@@ -58,6 +59,7 @@ import {
   deleteUserPreset,
   getCurrentSettings,
   maxPosition,
+  maxSize,
   partBox,
   presetName,
   presetOptions,
@@ -181,8 +183,8 @@ function withSize(
   const value = layout[part];
   if (part !== 'icon' && part !== 'badge')
     return withPart(layout, part, {size});
-  const [min, max] = SIZE_RANGE[part];
-  const clamped = Math.min(max, Math.max(min, size));
+  const [min] = SIZE_RANGE[part];
+  const clamped = Math.min(maxSize(layout.height, part), Math.max(min, size));
   const shift = (clamped - value.size) / 2;
   return withPart(layout, part, {
     size: clamped,
@@ -267,7 +269,7 @@ function LabelsModal({labels, onSave, closeModal}: LabelsModalProps) {
           value={draft[tier]}
           onChange={(event) => {
             const next = {...draft};
-            next[tier] = event.target.value.slice(0, MAX_LABEL);
+            next[tier] = clip(event.target.value, MAX_LABEL);
             setDraft(next);
           }}
         />
@@ -292,7 +294,7 @@ function NameModal({
   onDone,
   closeModal,
 }: NameModalProps) {
-  const [name, setName] = useState(initial.slice(0, MAX_PRESET_NAME));
+  const [name, setName] = useState(clip(initial, MAX_PRESET_NAME));
   return (
     <ConfirmModal
       strTitle={title}
@@ -307,7 +309,7 @@ function NameModal({
         label="Name"
         value={name}
         onChange={(event) => {
-          setName(event.target.value.slice(0, MAX_PRESET_NAME));
+          setName(clip(event.target.value, MAX_PRESET_NAME));
         }}
       />
     </ConfirmModal>
@@ -504,10 +506,14 @@ export function Editor() {
     }, SAVE_DELAY_MS);
   };
 
-  // Merged into the latest settings in case Quick Access changed something
-  // meanwhile. Built-in presets never change: see changeSettings.
+  // What every change builds on: an edit still waiting to be saved (the echo
+  // of the save before it must not undo it), else the current settings, in
+  // case Quick Access changed something meanwhile.
+  const latest = (): ThemeSettings => unsaved.current ?? getCurrentSettings();
+
+  // Built-in presets never change: see changeSettings.
   const apply = (partial: Partial<ThemeSettings>) => {
-    commit(changeSettings(getCurrentSettings(), partial));
+    commit(changeSettings(latest(), partial));
   };
 
   useEffect(() => {
@@ -541,7 +547,7 @@ export function Editor() {
         kind === 'trophy'
           ? {
               trophyImages: {
-                ...getCurrentSettings().trophyImages,
+                ...latest().trophyImages,
                 [tier]: name,
               },
             }
@@ -675,7 +681,7 @@ export function Editor() {
                 }
                 value={layout[part].size}
                 min={SIZE_RANGE[part][0]}
-                max={SIZE_RANGE[part][1]}
+                max={maxSize(layout.height, part)}
                 step={part === 'icon' || part === 'badge' ? 2 : 1}
                 showValue
                 editableValue
@@ -769,7 +775,7 @@ export function Editor() {
                       : `${presetName(settings)} copy`
                   }
                   onDone={(name) => {
-                    commit(addUserPreset(getCurrentSettings(), name));
+                    commit(addUserPreset(latest(), name));
                   }}
                 />,
               );
@@ -788,13 +794,7 @@ export function Editor() {
                       action="Rename"
                       initial={userPreset.name}
                       onDone={(name) => {
-                        commit(
-                          renameUserPreset(
-                            getCurrentSettings(),
-                            userPreset.id,
-                            name,
-                          ),
-                        );
+                        commit(renameUserPreset(latest(), userPreset.id, name));
                       }}
                     />,
                   );
@@ -810,9 +810,7 @@ export function Editor() {
                       strDescription="The toast keeps this look as Custom until you pick another preset."
                       strOKButtonText="Delete"
                       onOK={() => {
-                        commit(
-                          deleteUserPreset(getCurrentSettings(), userPreset.id),
-                        );
+                        commit(deleteUserPreset(latest(), userPreset.id));
                       }}
                     />,
                   );
