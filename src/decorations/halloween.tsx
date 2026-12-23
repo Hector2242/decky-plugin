@@ -41,17 +41,17 @@ const MOON_BODY = '#f6edc2';
 const MOON_RIM = '#ebddaa';
 const CRATER = '#e9bc8c';
 
-// Light text gets a dark halo to read over the moon, ghosts and stones; the
-// title and description stop short of the moon, and the % pill (which sits on
-// it) gets a backdrop.
+// The text and percentage stop short of the moon.
 const TEXT = `
+  .ac-bronze .ac-eyebrow, .ac-bronze .ac-pill { color: var(--ac-tier-light); }
   .ac-title, .ac-desc, .ac-eyebrow, .ac-progress {
-    text-shadow: 0 0 2px ${INK}, 0 0 5px rgb(14 12 22 / 0.95), 0 1px 0 ${INK};
+    text-shadow: 0 1px 1px ${INK};
   }
   .ac-decoration-space .ac-title,
   .ac-decoration-space .ac-desc,
-  .ac-decoration-space .ac-progress { padding-right: 52px; }
-  .ac-toast .ac-pill { padding: 1px 6px; background: rgb(14 12 22 / 0.7); }`;
+  .ac-decoration-space .ac-progress { padding-right: 48px; }
+  .ac-toast:not(.ac-free) .ac-pill { margin-right: 44px; }
+  .ac-toast:not(.ac-free) .ac-eyebrow { letter-spacing: .035em; gap: 4px; }`;
 
 // Stepped vignette, brightest behind the moon, from the band variables so
 // Primary and Secondary recolor it.

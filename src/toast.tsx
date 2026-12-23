@@ -18,16 +18,24 @@ import {
   decorationCss,
   hasDecorationBackground,
 } from './decorations';
-import {type MotionParts, motionCss, revealCss} from './motion';
+import {cupLightCss, isCupTier} from './cup_light';
+import {
+  type MotionParts,
+  motionCss,
+  revealCss,
+  RETRO_PROGRESS_MS,
+} from './motion';
 import {PLATINUM_MOTION} from './motion_platinum';
 import {RELEASED_MOTION} from './motion_released';
 import {
   PlatinumEffects,
   type PlatinumStage,
+  PLATINUM_MIN_MS,
   platinumCss,
   platinumTokens,
 } from './platinum';
 import {
+  type EntranceStyle,
   type IconShape,
   type TierGlow,
   type LayoutPart,
@@ -35,19 +43,21 @@ import {
   type ToastLayout,
   CARD_BORDER,
   CARD_WIDTH,
+  PRESETS,
   celebratesPlatinum,
   hexToRgbTriplet,
   isLightColor,
   lineHeight,
   partBox,
+  partContentWidth,
+  sceneInset,
   sanitizeSettings,
 } from './settings';
 import {
   CHALICE_CSS,
   CHALICE_GLINT_CSS,
-  GLINT_CSS,
+  CUP_CSS,
   TIER_SHADES,
-  TROPHY_PAINT_CSS,
   TrophyIcon,
 } from './trophy_icon';
 
@@ -64,6 +74,18 @@ export interface ToastAchievement {
   progress?: {min: number; current: number; max: number};
   /** This unlock was the game's last locked achievement. */
   completesGame?: boolean;
+}
+
+/** Reserve the full stage only when the long ceremony actually runs. */
+export function displayDuration(
+  settings: ThemeSettings,
+  achievement: Pick<ToastAchievement, 'achieved' | 'completesGame'>,
+  reduceMotion: boolean,
+): number {
+  const full = !reduceMotion || settings.ignoreReducedMotion;
+  return full && celebratesPlatinum(settings, achievement)
+    ? Math.max(settings.duration, PLATINUM_MIN_MS)
+    : settings.duration;
 }
 
 /** How Steam laid out the toast window around the chosen position. */
@@ -96,8 +118,8 @@ interface AchievementToastProps {
 }
 
 /**
- * A live toast's stages: `shown` once its window has its real size, `revealed`
- * when the trophy's reveal has ended, `closed` when it is taken down.
+ * A live toast's stages: `shown` once its window is sized and visible,
+ * `revealed` when its trophy reveal has ended, `closed` when taken down.
  */
 export type ToastStage = 'shown' | 'revealed' | 'closed';
 
@@ -190,25 +212,94 @@ const PULSE_LAYER = `
   pointer-events: none;
   opacity: 0;`;
 
-function backgroundCss(settings: ThemeSettings): string {
-  const scene = decorationBackground(settings.decorativeElements);
+function backgroundCss(settings: ThemeSettings, released: boolean): string {
+  const scene = decorationBackground(settings.decorativeElements, released);
   if (scene) return `background: ${scene};`;
-  if (settings.bannerStyle === 'solid') return 'background: var(--ac-primary);';
+  // Tie the finish to the palette so changing the shape, an entrance or
+  // saving a personal copy never silently switches the backdrop.
+  const matches = (palette: typeof PRESETS.xbox) =>
+    settings.primaryColor.toLowerCase() ===
+      palette.primaryColor.toLowerCase() &&
+    settings.secondaryColor.toLowerCase() ===
+      palette.secondaryColor.toLowerCase();
+  if (settings.bannerStyle === 'solid') {
+    if (!released && matches(PRESETS.steam)) {
+      return `background:
+        linear-gradient(90deg, var(--ac-accent) 3px, transparent 3px),
+        linear-gradient(115deg, #66c0f414 24%, transparent 24.4%),
+        var(--ac-primary);`;
+    }
+    return 'background: var(--ac-primary);';
+  }
   if (settings.bannerStyle === 'glass') {
     return `
       background: rgb(var(--ac-primary-rgb) / 0.8);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);`;
   }
+  if (!released) {
+    // Each motif stays at the edge. Static gradients add no moving layers.
+    if (matches(PRESETS.xbox)) {
+      return `background:
+        radial-gradient(circle at 104% 112%, #9ffe7324 12%, transparent 12.5% 16%, #9ffe731c 16.5% 17%, transparent 17.5% 22%, #9ffe731c 22.5% 23%, transparent 23.5%),
+        linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));`;
+    }
+    if (matches(PRESETS.playstation)) {
+      return `background:
+        radial-gradient(ellipse 88% 78% at 79% 160%, #0685deaa 83%, #53c9ff99 84%, transparent 86%),
+        radial-gradient(ellipse 78% 94% at 106% 145%, #0685de40 80%, #53c9ff66 81%, transparent 83%),
+        linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));`;
+    }
+    if (matches(PRESETS.nintendo)) {
+      return `background:
+        radial-gradient(circle at right 17px bottom 30px, #fff9 2px, transparent 2.5px),
+        radial-gradient(circle at right 25px bottom 22px, #fff9 2px, transparent 2.5px),
+        linear-gradient(105deg, transparent 86%, #ff526340 86.4%),
+        linear-gradient(135deg, var(--ac-primary), var(--ac-secondary) 78%);`;
+    }
+    if (matches(PRESETS.gold)) {
+      return `background:
+        linear-gradient(130deg, transparent 84%, #ffd16a66 84.5%, transparent 85% 87%, #ffd16a66 87.5%, #ffca4520 88%),
+        radial-gradient(ellipse 50% 135% at 2% 0%, #d6993244, transparent),
+        linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));`;
+    }
+    if (matches(PRESETS.midnight)) {
+      return `background:
+        radial-gradient(circle at right 17px bottom 27px, #210838 7px, transparent 7.8px),
+        radial-gradient(circle at right 20px bottom 25px, #d097f6 8px, #b360f345 8.6px, transparent 15px),
+        radial-gradient(circle at right 35px bottom 31px, #ecceff 1px, transparent 1.5px),
+        radial-gradient(circle at right 43px bottom 20px, #c583ffa8 1px, transparent 1.5px),
+        radial-gradient(ellipse 46% 130% at 108% 130%, #d853ff88, #43148155 63%, transparent),
+        radial-gradient(ellipse 70% 90% at 8% -38%, #660fae88, transparent),
+        linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));`;
+    }
+  }
   return 'background: linear-gradient(135deg, var(--ac-primary), var(--ac-secondary));';
 }
 
-function rarityCss(
-  tier: RarityTier,
-  lightCard: boolean,
-  level: TierGlow,
-): MotionParts {
-  if (tier === 'none') return {always: '', full: '', reduced: ''};
+function rarityCss(tier: RarityTier, settings: ThemeSettings): MotionParts {
+  if (tier === 'none') {
+    // Without a tier the accent is a border color, which may be too
+    // close to the card to carry small type. Keep it on the border.
+    if (settings.decorativeElements === 'pixel-hoth')
+      return {always: '', full: '', reduced: ''};
+    const grounds = [settings.primaryColor, settings.secondaryColor].map(rgbOf);
+    const worst = (hex: string) =>
+      Math.min(...grounds.map((ground) => contrastOf(rgbOf(hex), ground)));
+    const accent = worst(settings.accentColor);
+    const useTitle =
+      accent < LABEL_CONTRAST && worst(settings.textColor) > accent;
+    return {
+      always: `${useTitle ? '.ac-toast .ac-eyebrow { color: var(--ac-text); }' : ''}
+        .ac-toast .ac-pill.ac-pct { opacity: 1; }`,
+      full: '',
+      reduced: '',
+    };
+  }
+  // Pale tiers turn to their dark tone on light cards to stay readable.
+  const lightCard = isLightColor(settings.primaryColor);
+  const level = settings.tierGlow;
+  const cardGlow = settings.glowEnabled;
   const [light, color, dark] = TIER_SHADES[tier];
   // The trophy covers the icon at rest; motion.ts reveals it.
   // Scoped to the tier's class: the root, or the platinum card under a
@@ -243,20 +334,18 @@ function rarityCss(
         color-mix(in srgb, var(--ac-tier) 10%, #000)
       );
     }
-    .ac-trophy svg { width: 70%; height: 70%; overflow: visible; }
     .ac-icon .ac-trophy img {
-      width: 74%;
-      height: 74%;
       border: 0;
       border-radius: 0;
       box-shadow: none;
       background: none;
       object-fit: contain;
     }
-    ${TROPHY_PAINT_CSS}`;
+    /* A trophy image of the user's own. */
+    .ac-icon .ac-trophy > img { width: 74%; height: 74%; }`;
   if (tier === 'platinum') {
     // The Trophy Glow setting adds the icon's glow; the rest is platinum's own.
-    const iconGlow = tierGlowCss('platinum', level, lightCard);
+    const iconGlow = tierGlowCss('platinum', level, lightCard, cardGlow);
     return {
       always: `${shared}${CHALICE_CSS}
         .ac-platinum .ac-card { border-color: ${lightCard ? 'var(--ac-tier-dark)' : '#F4F7FB'}; }
@@ -299,7 +388,8 @@ function rarityCss(
       reduced: '',
     };
   }
-  const glow = tierGlowCss(tier, level, lightCard);
+  const hoth = settings.decorativeElements === 'pixel-hoth';
+  const glow = tierGlowCss(tier, level, lightCard, cardGlow, hoth);
   // Gold keeps the light that circles its icon at every glow level.
   const ring =
     tier === 'gold'
@@ -308,13 +398,115 @@ function rarityCss(
           --ac-ring-light: conic-gradient(from 0deg, transparent 0 55%, #FFD700 80%, transparent 100%);
         }`
       : '';
+  // A scene behind the text is not the card's two colours: left as it is.
+  const label =
+    lightCard || hasDecorationBackground(settings.decorativeElements)
+      ? ''
+      : tierLabelCss(tier, settings);
+  // The light on the cup itself belongs to the Trophy Glow setting too.
+  const cup =
+    level !== 'off' && isCupTier(tier) ? cupLightCss(tier, level, hoth) : '';
+  // In Steam's font the share sat a pixel low in its pill and its last
+  // letter's spacing pushed it left: the line is the font's own height with
+  // the spare pixel under it, and the right padding gives the spacing back.
+  const pill = `.ac-toast${scope}:not(.ac-free) .ac-pill { padding: 1px calc(6px - 0.06em) 2px 6px; line-height: 11px; }`;
   return {
-    always: `${shared}${ring}${glow.always}`,
-    full: `${GLINT_CSS}
+    always: `${shared}${CUP_CSS}${ring}${label}${pill}${glow.always}${cup}`,
+    full: `
       ${tier === 'gold' ? '.ac-gold .ac-ring::before { animation: ac-spin 2.6s linear infinite; }' : ''}
       ${glow.full}`,
     reduced: glow.reduced,
   };
+}
+
+type Rgb = [number, number, number];
+const rgbOf = (hex: string): Rgb =>
+  hexToRgbTriplet(hex).split(' ').map(Number) as Rgb;
+const over = (top: Rgb, alpha: number, under: Rgb): Rgb =>
+  top.map((value, n) => value * alpha + under[n] * (1 - alpha)) as Rgb;
+function luminanceOf(color: Rgb): number {
+  const [r, g, b] = color.map((value) => {
+    const share = value / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+/** The WCAG contrast ratio of two colours. */
+function contrastOf(a: Rgb, b: Rgb): number {
+  const [low, high] = [luminanceOf(a), luminanceOf(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+// Small text wants 4.5:1; a little more is asked of the card's two colours,
+// because the gradient between them is dithered.
+const LABEL_CONTRAST = 4.7;
+
+// Adapt the lettering without painting a dark patch over the user's colors.
+function tierLabelCss(
+  tier: Exclude<GlowTier, 'platinum'>,
+  settings: ThemeSettings,
+): string {
+  const tone = rgbOf(TIER_SHADES[tier][1]);
+  const grounds = [settings.primaryColor, settings.secondaryColor].map(rgbOf);
+  const reads = (ink: Rgb, alpha: number) =>
+    grounds.every(
+      (ground) => contrastOf(ink, over(tone, alpha, ground)) >= 4.5,
+    );
+  if (reads(tone, 0) && reads(tone, 0.18)) return '';
+  let ink = tone;
+  for (let step = 1; step <= 50 && !reads(ink, 0); step++) {
+    ink = over([255, 255, 255], step / 50, tone).map(Math.round) as Rgb;
+  }
+  const scope = `.ac-${tier}`;
+  return `
+    ${scope} .ac-pill, ${scope} .ac-eyebrow { color: rgb(${ink.join(' ')}); }
+    ${reads(ink, 0.18) ? '' : `${scope} .ac-pill { background: transparent; }`}`;
+}
+
+// Center both frames on the original row. Its height includes the native
+// percentage pill's 2px of padding only when that pill is present.
+function labelBorderCss(settings: ThemeSettings, tier: RarityTier): string {
+  const color = settings.labelBorderColor;
+  let frame = `background: transparent; box-shadow: 0 0 0 1px ${color};`;
+  if (settings.labelBorder === 'filled') {
+    const surface = rgbOf(color);
+    const [light, metal, dark] =
+      tier === 'none'
+        ? ['#ffffff', settings.textColor, '#000000']
+        : TIER_SHADES[tier];
+    const ink =
+      [metal, light, dark, '#ffffff'].find(
+        (candidate) => contrastOf(rgbOf(candidate), surface) >= 4.5,
+      ) ?? '#000000';
+    frame = `background: ${color}; color: ${ink}; text-shadow: none;`;
+  }
+  return `
+    .ac-toast .ac-card .ac-eyebrow:not(.ac-badge) {
+      height: 1lh;
+      gap: 5px;
+    }
+    .ac-toast .ac-card .ac-eyebrow:has(> .ac-pill:not(.ac-pct)) {
+      height: calc(1lh + 2px);
+    }
+    /* The badge's 31:48 artwork fits an 8 × 12 box. Leave 4px of air
+       beside it and between adjacent 1px outlines, even at truncation. */
+    .ac-toast:not(.ac-free) .ac-card .ac-eyebrow svg { width: 8px; }
+    .ac-toast .ac-card .ac-eyebrow-label { min-width: 0; margin-right: 1px; }
+    .ac-toast .ac-card .ac-eyebrow :is(.ac-eyebrow-label, .ac-pill) {
+      padding: 4px;
+      font-size: inherit;
+      line-height: 0.8;
+      letter-spacing: 0.04em;
+      text-indent: 0.04em;
+      opacity: 1;
+      border-radius: 999px;
+      ${frame}
+    }
+    ${
+      settings.decorativeElements === 'pixel-halloween'
+        ? '.ac-toast.ac-preview:not(.ac-free) .ac-eyebrow .ac-pill { margin-right: 28px; }'
+        : ''
+    }`;
 }
 
 type GlowTier = Exclude<RarityTier, 'none'>;
@@ -334,19 +526,24 @@ const GLOW_TONES: Record<GlowTier, [string, string, string, number]> = {
  * is revealed"; a bloom at the reveal read as a flash of under a second).
  * Subtle is a tight glow on the icon's edge; Classic adds the aura around the
  * icon and lights gold's card; Brilliant is stronger, lights every tier's
- * card and breathes. Platinum takes the icon's glow at each level on top of
- * the card glow and pulse it always had. Every shadow ends inside the toast
- * window's 14px margin.
+ * card and breathes. The card is only lit while its own glow is on: that
+ * switch owns the halo round the card, this setting the light at the icon.
+ * Platinum takes the icon's glow at each level on top of the card glow and
+ * pulse it always had. Every shadow ends inside the toast window's 14px
+ * margin.
  */
 function tierGlowCss(
   tier: GlowTier,
   level: TierGlow,
   lightCard: boolean,
+  cardGlow: boolean,
+  preserve = true,
 ): MotionParts {
   if (level === 'off') return {always: '', full: '', reduced: ''};
   const scope = `.ac-${tier}`;
   const [core, glow, deep, strength] = GLOW_TONES[tier];
-  const a = (alpha: number): string => (alpha * strength).toFixed(2);
+  const a = (alpha: number): string =>
+    (alpha * strength * (preserve ? 1 : 0.78)).toFixed(2);
   const edge = `
     ${scope} .ac-icon {
       box-shadow: 0 0 6px rgb(${glow} / ${a(0.7)});
@@ -369,7 +566,7 @@ function tierGlowCss(
   }
   const brilliant = level === 'brilliant';
   // Platinum's card keeps the glow and pulse of its own.
-  const lit = tier !== 'platinum' && (tier === 'gold' || brilliant);
+  const lit = cardGlow && tier !== 'platinum' && (tier === 'gold' || brilliant);
   const card = lit
     ? `
     ${scope} .ac-card {
@@ -408,8 +605,45 @@ function tierGlowCss(
   };
 }
 
-function shineCss(settings: ThemeSettings, intense: boolean): MotionParts {
+function shineCss(
+  settings: ThemeSettings,
+  intense: boolean,
+  platinum: boolean,
+): MotionParts {
   if (!settings.shineEnabled) return {always: '', full: '', reduced: ''};
+  // A clipped moving band under the type gives one specular pass. The
+  // wrapper clips the band independently of the ring, shadows and ripples.
+  if (!platinum && settings.decorativeElements !== 'pixel-hoth') {
+    const wait =
+      settings.popupAnimation && settings.entranceStyle === 'unfold'
+        ? 310
+        : 220;
+    return {
+      always: '',
+      full: `
+        .ac-sheen {
+          position: absolute;
+          inset: 0;
+          border-radius: inherit;
+          overflow: hidden;
+          pointer-events: none;
+        }
+        .ac-sheen::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          opacity: 0;
+          background: linear-gradient(110deg, transparent 25%, rgb(255 255 255 / ${intense ? 0.22 : 0.12}) 50%, transparent 75%);
+          animation: ac-sheen 850ms ease-in-out ${wait}ms;
+        }
+        @keyframes ac-sheen {
+          0% { translate: -90% 0; opacity: 0; }
+          25%, 65% { opacity: 1; }
+          100% { translate: 90% 0; opacity: 0; }
+        }`,
+      reduced: '',
+    };
+  }
   return {
     always: `
       .ac-card::after {
@@ -438,13 +672,39 @@ function shineCss(settings: ThemeSettings, intense: boolean): MotionParts {
   };
 }
 
+// When the bar starts to fill (ms). Xbox One's and Retro's content is still
+// hidden at 350 ms (Xbox One's text rises from 520, Retro shows the progress
+// row at 533), so the fill had run 60% and 45% of its way unseen; it starts
+// when the row does. Platinum never shows a bar and keeps the released 350.
+const FILL_DELAY_MS: Partial<Record<EntranceStyle, number>> = {
+  unfold: 520,
+  retro: RETRO_PROGRESS_MS,
+};
+const FILL_DELAY_RELEASED_MS = 350;
+
 function baseCss(settings: ThemeSettings, tier: RarityTier): MotionParts {
-  const glowPx = Math.min(24, Math.max(4, settings.glowIntensity));
-  const glowAlpha = (0.3 + settings.glowIntensity / 100).toFixed(2);
+  const fillDelay =
+    tier !== 'platinum' && settings.popupAnimation
+      ? (FILL_DELAY_MS[settings.entranceStyle] ?? FILL_DELAY_RELEASED_MS)
+      : FILL_DELAY_RELEASED_MS;
+  const preserve =
+    tier === 'platinum' || settings.decorativeElements === 'pixel-hoth';
+  const glowPx = Math.min(
+    24,
+    Math.max(4, settings.glowIntensity * (preserve ? 1 : 0.72)),
+  );
+  const glowAlpha = (
+    (preserve ? 0.3 : 0.22) +
+    settings.glowIntensity / 100
+  ).toFixed(2);
   const shadow = settings.glowEnabled
     ? `0 0 ${glowPx}px rgb(var(--ac-accent-rgb) / ${glowAlpha}), 0 0 ${glowPx * 2}px rgb(var(--ac-accent-rgb) / 0.25), 0 6px 18px rgb(0 0 0 / 0.35)`
     : '0 6px 18px rgb(0 0 0 / 0.35)';
-  const shine = shineCss(settings, tier === 'gold' || tier === 'platinum');
+  const shine = shineCss(
+    settings,
+    tier === 'gold' || tier === 'platinum',
+    tier === 'platinum',
+  );
   const iconBorder = settings.iconBorder
     ? 'border: 2px solid var(--ac-accent); box-shadow: 0 0 8px rgb(var(--ac-accent-rgb) / 0.4);'
     : 'border: 0; box-shadow: none;';
@@ -490,7 +750,7 @@ function baseCss(settings: ThemeSettings, tier: RarityTier): MotionParts {
         box-sizing: border-box;
         border: 2px solid var(--ac-accent);
         border-radius: var(--ac-radius);
-        ${backgroundCss(settings)}
+        ${backgroundCss(settings, tier === 'platinum')}
         box-shadow: ${shadow};
         color: var(--ac-text);
         isolation: isolate;
@@ -656,7 +916,7 @@ function baseCss(settings: ThemeSettings, tier: RarityTier): MotionParts {
       ${shine.always}`,
     full: `
       .ac-fill {
-        animation: ac-fill 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 350ms both;
+        animation: ac-fill 700ms cubic-bezier(0.2, 0.8, 0.2, 1) ${fillDelay}ms both;
       }
       @keyframes ac-fill { from { transform: scaleX(0); } }
       @keyframes ac-spin { to { transform: rotate(1turn); } }
@@ -674,7 +934,9 @@ export function buildToastCss(
   settings: ThemeSettings,
   tier: RarityTier,
   celebrate = false,
+  compact = false,
 ): string {
+  const preserveHoth = settings.decorativeElements === 'pixel-hoth';
   const reveal = tier === 'none' || celebrate ? 'off' : settings.trophyReveal;
   const parts: MotionParts[] = [
     baseCss(settings, tier),
@@ -687,13 +949,55 @@ export function buildToastCss(
         : tier === 'platinum'
           ? PLATINUM_MOTION
           : undefined,
+      {
+        preserveHoth,
+        durationMs: settings.duration,
+        reveal,
+        brilliant: tier !== 'none' && settings.tierGlow === 'brilliant',
+      },
     ),
-    // Pale tiers turn to their dark tone on light cards to stay readable.
-    rarityCss(tier, isLightColor(settings.primaryColor), settings.tierGlow),
-    revealCss(reveal, settings.duration, tier === 'platinum'),
-    decorationCss(settings.decorativeElements),
+    rarityCss(tier, settings),
+    revealCss(reveal, settings.duration, tier === 'platinum', {
+      preserveHoth,
+      iconSize: compact
+        ? 40
+        : settings.layout.custom
+          ? settings.layout.icon.size
+          : 48,
+    }),
+    // Platinum retains its original Hoth layer stack and Sparkles motion.
+    decorationCss(settings.decorativeElements, tier === 'platinum'),
   ];
   if (celebrate) parts.push(platinumCss());
+  if (settings.labelBorder !== 'off') {
+    parts.push({always: labelBorderCss(settings, tier), full: '', reduced: ''});
+  }
+  if (!settings.ignoreReducedMotion && !preserveHoth && tier === 'platinum') {
+    parts.push({
+      always: '',
+      full: '',
+      reduced: '.ac-platinum .ac-card::before { animation: none; }',
+    });
+  }
+  if (
+    !preserveHoth &&
+    (tier !== 'platinum' ||
+      hasDecorationBackground(settings.decorativeElements))
+  ) {
+    const inset = sceneInset(settings.decorativeElements);
+    parts.push({
+      always: `
+        .ac-toast.ac-decoration-space :is(.ac-title,.ac-desc,.ac-progress) { padding-right: ${inset}px; }
+        .ac-toast.ac-decoration-space:not(.ac-free) .ac-title { padding-right: ${Math.max(0, inset - 6)}px; }
+        .ac-toast .ac-progress .ac-count { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+        .ac-progress .ac-bar { min-width: 12px; }
+        .ac-card .ac-title, .ac-card .ac-desc { overflow-wrap: anywhere; }
+        .ac-toast.ac-free .ac-title, .ac-toast.ac-free .ac-desc { padding-right: 0; }
+      `,
+      full: '',
+      reduced: '',
+    });
+  }
   // Icon Light Trace off: the light's layer is never drawn (gold's circling
   // light, the PlayStation entrance's pass). Platinum's sheet stays as it is.
   if (!settings.iconTrace && tier !== 'platinum') {
@@ -715,6 +1019,30 @@ export function buildToastCss(
     @media (prefers-reduced-motion: reduce) {${join('reduced')}}`;
 }
 
+// A <style> inside a React component still reaches every toast in the
+// document. Scope selectors and give each sheet independent animation names.
+// :where() keeps specificity unchanged, including selectors for the root
+// itself. Every class in our generated rules uses the ac- namespace.
+// Quick Access may outlive the bundle that mounted it.
+const sheetCounter = Symbol.for('achievement-customizer.sheet-counter');
+const sheetHost = globalThis as typeof globalThis & {[sheetCounter]?: number};
+function nextSheetId(): string {
+  const number = (sheetHost[sheetCounter] ?? 0) + 1;
+  sheetHost[sheetCounter] = number;
+  return `t${number}`;
+}
+export function scopeToastCss(css: string, id: string): string {
+  const local = css.replace(
+    /@keyframes\s+[\w-]+|animation\s*:[^;{}]+/g,
+    (rule) => rule.replace(/(?<![\w-])ac-[\w-]+/g, (name) => `${name}-${id}`),
+  );
+  const root = `[data-ac-sheet="${id}"]`;
+  return local.replace(
+    /\.ac-[\w-]+/g,
+    (name) => `${name}:where(${root},${root} *)`,
+  );
+}
+
 function cssTokens(settings: ThemeSettings, free: boolean): CSSProperties {
   const tokens: Record<string, string> = {
     '--ac-primary': settings.primaryColor,
@@ -727,6 +1055,16 @@ function cssTokens(settings: ThemeSettings, free: boolean): CSSProperties {
     '--ac-radius': `${settings.borderRadius}px`,
     '--ac-icon-radius': ICON_RADIUS[settings.iconShape],
   };
+  if (settings.decorativeElements === 'sky-night') {
+    const early = settings.duration < 4600 || settings.trophyReveal === 'blood';
+    tokens['--ac-flight'] = early ? '510ms' : '850ms';
+    // Long entrances (especially Xbox) can hide the upper edge for
+    // half a second. Allow the meteor to finish during the first icon beat.
+    const delayed =
+      settings.popupAnimation &&
+      ['unfold', 'retro', 'flip', 'bounce'].includes(settings.entranceStyle);
+    tokens['--ac-launch'] = early ? (delayed ? '850ms' : '490ms') : '1150ms';
+  }
   if (free) {
     // Reveals size their sprites by the icon; Xbox One's disc rings it.
     const {x, y, size} = settings.layout.icon;
@@ -816,6 +1154,8 @@ export function AchievementToast({
   const [windowFlags, setWindowFlags] = useState<string | null>('');
   const [compact, setCompact] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  // The stored name of a trophy image of the user's that could not be drawn.
+  const [brokenTrophy, setBrokenTrophy] = useState('');
   const [zoom, setZoom] = useState(1);
   // Steam's compact 80px window keeps the standard layout.
   const free = settings.layout.custom && !compact;
@@ -823,8 +1163,15 @@ export function AchievementToast({
   // A custom layout is drawn at the live width, so a preview scales it to the
   // space it gets (narrower in Quick Access, larger in Achievement Creation).
   useLayoutEffect(() => {
-    const width = rootRef.current?.parentElement?.clientWidth ?? 0;
-    if (mode === 'preview' && free && width > 0) setZoom(width / CARD_WIDTH);
+    const frame = rootRef.current?.parentElement;
+    if (mode !== 'preview' || !free || !frame) return;
+    const measure = () => {
+      if (frame.clientWidth) setZoom(frame.clientWidth / CARD_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
   }, [mode, free]);
 
   // Runs before first paint so the card already sits right in Steam's window,
@@ -853,38 +1200,44 @@ export function AchievementToast({
     // to real time, so the exit would already be over. Start again once sized.
     const view = root.ownerDocument.defaultView;
     if (!view) return;
-    let restart = view.innerHeight < minWindowHeight;
-    if (!restart) onStage?.('shown', root);
-    // Platinum is signed off as it plays today, so it keeps the restart it
-    // had: only what the browser still lists.
+    const page = root.ownerDocument;
+    let shown = false;
+    let frame = 0;
+    staleRef.current = view.innerHeight < minWindowHeight || page.hidden;
+    // Platinum keeps the same restart it had: only what the browser still lists.
     const mounted =
       tier === 'platinum' ? [] : root.getAnimations({subtree: true});
-    const replay = () => {
-      restartAnimations(root, mounted);
+    const show = () => {
+      frame = 0;
+      if (shown) return;
+      if (page.hidden || view.innerHeight < minWindowHeight) {
+        staleRef.current = true;
+        return;
+      }
+      if (staleRef.current) restartAnimations(root, mounted);
       staleRef.current = false;
+      shown = true;
+      onStage?.('shown', root);
+    };
+    const onVisible = () => {
+      if (shown) return;
+      if (page.hidden || view.innerHeight < minWindowHeight) {
+        staleRef.current = true;
+        return;
+      }
+      if (frame) return;
+      // Chrome can move the animations to the compositor once the window's
+      // first visible frame starts. Replaying inside visibilitychange is too early.
+      frame = view.requestAnimationFrame(show);
     };
     const onResize = () => {
       if (view.innerHeight < minWindowHeight) return;
       measure();
-      if (!restart) return;
-      restart = false;
-      replay();
-      onStage?.('shown', root);
+      onVisible();
     };
+    onVisible();
     view.addEventListener('resize', onResize);
-    // Steam mounts a toast while its window is still hidden, and Chrome keeps
-    // animations created then on the main thread for good: every frame of them
-    // is drawn again (measured on the Deck). Started again in the window's
-    // first frame they run on the compositor; inside the visibility event
-    // itself is too early.
-    const page = root.ownerDocument;
-    staleRef.current = restart || page.hidden;
-    let frame = 0;
-    const onVisible = () => {
-      if (page.hidden || frame) return;
-      frame = view.requestAnimationFrame(replay);
-    };
-    if (page.hidden) page.addEventListener('visibilitychange', onVisible);
+    page.addEventListener('visibilitychange', onVisible);
     return () => {
       onStage?.('closed', root);
       view.removeEventListener('resize', onResize);
@@ -894,13 +1247,21 @@ export function AchievementToast({
   }, [mode, edgeOf]);
 
   const tier = rarityTier(achievement, settings.rarityEffects);
-  // The unlock that completes a game opens with the platinum celebration (not
-  // in Steam's stock 80px window: no room; never in a preview).
+  // The window can grow between the pop and first paint. Its new height
+  // cannot extend the time Steam already reserved for the compact card.
   const celebrate =
-    mode === 'live' && !compact && celebratesPlatinum(settings, achievement);
-  const trophyUrl = useAsset(
-    tier === 'none' ? '' : settings.trophyImages[tier],
-  );
+    mode === 'live' &&
+    !compact &&
+    celebratesPlatinum(settings, achievement) &&
+    (settings.duration >= PLATINUM_MIN_MS ||
+      (!settings.ignoreReducedMotion &&
+        globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ===
+          true));
+  // The user's own trophy image wins; without one, or with one that is
+  // missing or cannot be drawn, the tier's built-in trophy stands.
+  const trophyName = tier === 'none' ? '' : settings.trophyImages[tier];
+  const loadedTrophy = useAsset(trophyName);
+  const trophyUrl = trophyName === brokenTrophy ? '' : loadedTrophy;
   // The stylesheet ignores the layout, labels and saved presets: dragging a
   // part in Achievement Creation only changes inline styles.
   const cssKey = JSON.stringify({
@@ -909,10 +1270,35 @@ export function AchievementToast({
     labels: null,
     userPresets: null,
   });
-  const css = useMemo(
-    () => buildToastCss(settings, tier, celebrate),
-    [cssKey, tier, celebrate],
-  );
+  const [sheetId] = useState(nextSheetId);
+  const bloodSize =
+    settings.trophyReveal === 'blood' && free ? settings.layout.icon.size : 0;
+  const css = useMemo(() => {
+    const text = buildToastCss(settings, tier, celebrate, compact);
+    return scopeToastCss(text, sheetId);
+  }, [cssKey, tier, celebrate, compact, bloodSize, sheetId]);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (
+      !root ||
+      settings.entranceStyle !== 'retro' ||
+      tier === 'platinum' ||
+      settings.decorativeElements === 'pixel-hoth'
+    )
+      return;
+    const card = root.querySelector<HTMLElement>('.ac-card');
+    if (!card) return;
+    const measure = () => {
+      if (!card.offsetWidth || !card.offsetHeight) return;
+      root.style.setProperty('--ac-retro-w', String(card.offsetWidth));
+      root.style.setProperty('--ac-retro-h', String(card.offsetHeight));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [settings.entranceStyle, settings.decorativeElements, tier]);
 
   const {progress} = achievement;
   const shownProgress =
@@ -961,8 +1347,22 @@ export function AchievementToast({
   }
   const {layout} = settings;
   const shown = (part: LayoutPart): boolean => !free || layout[part].show;
-  const at = (part: LayoutPart): CSSProperties | undefined =>
-    free ? partStyle(layout, part) : undefined;
+  const refined =
+    tier !== 'platinum' && settings.decorativeElements !== 'pixel-hoth';
+  const at = (part: LayoutPart): CSSProperties | undefined => {
+    if (!free) return undefined;
+    const style = partStyle(layout, part);
+    if (part === 'desc') style.WebkitLineClamp = layout.descriptionLines;
+    if (
+      settings.decorativeElements !== 'pixel-hoth' &&
+      (part === 'title' || part === 'desc')
+    ) {
+      const width = Number(style.width);
+      style.paddingRight =
+        width - partContentWidth(width, settings.decorativeElements);
+    }
+    return style;
+  };
   // The celebration runs between the icon's seat and the card's centre, at
   // the live width: no preview plays it.
   const stage: PlatinumStage = free
@@ -1003,7 +1403,14 @@ export function AchievementToast({
         }
         style={free ? {height: layout.height} : undefined}
       >
-        <DecorationLayer variant={settings.decorativeElements} />
+        <DecorationLayer
+          variant={settings.decorativeElements}
+          released={tier === 'platinum'}
+          seed={achievement.name}
+        />
+        {refined && settings.shineEnabled ? (
+          <span className="ac-sheen" />
+        ) : null}
         <div className="ac-icon" style={at('icon')}>
           {glows(shownTier) ? <span className="ac-aura" /> : null}
           {/* Reveals and the celebration animate these wrappers, so a late
@@ -1049,13 +1456,22 @@ export function AchievementToast({
                 }
               >
                 {trophyUrl ? (
-                  <img src={trophyUrl} alt="" />
-                ) : (
-                  <TrophyIcon chalice={shownTier === 'platinum'} />
+                  <img
+                    src={trophyUrl}
+                    alt=""
+                    onError={() => {
+                      setBrokenTrophy(trophyName);
+                    }}
+                  />
+                ) : shownTier === 'none' ? null : (
+                  <TrophyIcon tier={shownTier} />
                 )}
               </div>
               {/* Reveal sprites; Blood and Laser Blast use all eight. */}
-              {settings.trophyReveal === 'trophy' || celebrate ? null : (
+              {settings.trophyReveal === 'trophy' ||
+              celebrate ||
+              (tier !== 'platinum' &&
+                settings.trophyReveal === 'spin') ? null : (
                 <span className="ac-reveal-fx">
                   {[...Array(8).keys()].map((n) => (
                     <i key={n} />
@@ -1109,6 +1525,7 @@ export function AchievementToast({
     <div
       ref={rootRef}
       className={classes.join(' ')}
+      data-ac-sheet={sheetId}
       data-edge={edge}
       style={style}
       onClick={onActivate}

@@ -70,6 +70,17 @@ class BackendTest(unittest.TestCase):
         self.write_raw(json.dumps({"glowIntensity": 10**400}))
         self.assertEqual(run(self.plugin.get_settings())["glowIntensity"], 10**400)
 
+    def test_label_border_defaults_and_custom_preset_round_trip(self):
+        self.assertEqual(run(self.plugin.get_settings())["labelBorder"], "off")
+        style = {"labelBorder": "outline", "labelBorderColor": "#54beed"}
+        preset = {"id": "user-1", "name": "Sky", **style}
+        self.assertTrue(run(self.plugin.save_settings({**style, "userPresets": [preset]})))
+        self.assertTrue(run(self.plugin.save_settings({"duration": 8000})))
+        saved = run(self.plugin.get_settings())
+        for key, value in style.items():
+            self.assertEqual(saved[key], value)
+            self.assertEqual(saved["userPresets"][0][key], value)
+
     def test_save_keeps_what_it_leaves_out(self):
         # An older frontend copy (kept by Decky after an update) saved without newer
         # keys and wiped them; the user's presets were lost that way.
@@ -106,6 +117,12 @@ class BackendTest(unittest.TestCase):
         line = info.call_args.args[1]
         self.assertTrue(line.startswith("#7 rendered gold, reveal blood"))
         self.assertLessEqual(len(line), 300)
+
+    def test_older_partial_layout_keeps_new_fields(self):
+        self.assertTrue(run(self.plugin.save_settings({"layout": {"descriptionLines": 1}})))
+        self.assertTrue(run(self.plugin.save_settings({"layout": {"height": 72}})))
+        layout = run(self.plugin.get_settings())["layout"]
+        self.assertEqual((layout["descriptionLines"], layout["height"]), (1, 72))
 
     def test_bad_presets_are_dropped_one_by_one_and_capped(self):
         good = {"id": "user-1", "name": "Mine", "layout": {"custom": True, "height": 60}}
@@ -186,6 +203,31 @@ class BackendTest(unittest.TestCase):
                 self.assertTrue(os.path.isfile(path))
                 self.assertEqual(os.path.dirname(path), os.path.join(HOME, main.SCREENSHOT_FOLDER))
                 self.assertLessEqual(len(os.path.basename(path).encode()), 255)
+
+    def test_screenshot_timeout_kills_and_reaps_request_process(self):
+        process = mock.Mock()
+
+        async def simulate():
+            exited = asyncio.Event()
+            reaped = asyncio.Event()
+
+            async def communicate():
+                await exited.wait()
+                reaped.set()
+                return b"", b""
+
+            process.communicate = communicate
+            process.kill.side_effect = exited.set
+            with mock.patch.object(main.asyncio, "create_subprocess_exec", return_value=process):
+                with mock.patch.multiple(
+                    main, SCREENSHOT_REQUEST_SECONDS=0.01,
+                    GAMESCOPE_SCREENSHOT=os.path.join(ROOT, "timed-out.png"),
+                ):
+                    self.assertEqual(await self.plugin.take_screenshot("Timed out"), "")
+            self.assertTrue(reaped.is_set())
+
+        run(simulate())
+        process.kill.assert_called_once()
 
 
 if __name__ == "__main__":

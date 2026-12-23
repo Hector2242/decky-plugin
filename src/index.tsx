@@ -1,6 +1,5 @@
 import {
   addEventListener,
-  callable,
   definePlugin,
   removeEventListener,
   routerHook,
@@ -16,21 +15,28 @@ import {
   type ThemeSettings,
   SETTINGS_CHANGED,
   getCurrentSettings,
-  sanitizeSettings,
   setCurrentSettings,
 } from './settings';
 import {
+  acceptSavedSettings,
+  getSettingsSnapshot,
+  loadSettings,
+  subscribeSettings,
+} from './settings_persistence';
+import {
   EDITOR_ROUTE,
+  buildToastWindowCss,
+  cancelScreenshot,
   installCompletionTracking,
   installDurationPatch,
   installQueuePolicy,
   installSoundPatch,
   installToastRenderPatch,
+  toastQueueReady,
 } from './steam';
 
-const getSettings = callable<[], Partial<ThemeSettings>>('get_settings');
-
-const CSS_RETRY_MS = 5000;
+const STARTUP_RETRY_MS = 1000;
+const STARTUP_ATTEMPTS = 10;
 
 // Imported files load ahead of the next toast, which needs them at once.
 function preloadAssets(settings: ThemeSettings): void {
@@ -38,52 +44,109 @@ function preloadAssets(settings: ThemeSettings): void {
   void loadAsset(settings.customSound);
 }
 
+function cleanup(steps: Array<() => void>): void {
+  for (const step of steps.splice(0).reverse()) {
+    try {
+      step();
+    } catch (error) {
+      console.error('[AchievementCustomizer] cleanup failed', error);
+    }
+  }
+}
+
 // Decky Loader loads a plugin through the bundle's default export.
 export default definePlugin(() => {
-  const unpatchRender = installToastRenderPatch();
-  const unpatchDuration = installDurationPatch();
-  const stopCompletionTracking = installCompletionTracking();
-  const unpatchSound = installSoundPatch();
-  const stopQueuePolicy = installQueuePolicy();
-  routerHook.addRoute(EDITOR_ROUTE, Editor, {exact: true});
-
-  // When Decky reloads the plugin, the Quick Access menu can keep showing the
-  // previous copy's panel, whose changes never reach this copy's toast hooks.
-  // Every save is broadcast by the backend, so the hooks follow any panel.
-  const onSettingsChanged = (stored: Partial<ThemeSettings>) => {
-    setCurrentSettings(sanitizeSettings(stored));
-    ensureMainWindowCss(getCurrentSettings());
-    preloadAssets(getCurrentSettings());
-  };
-  addEventListener<[settings: Partial<ThemeSettings>]>(
-    SETTINGS_CHANGED,
-    onSettingsChanged,
+  const steps: Array<() => void> = [];
+  const hooks: Array<() => void> = [];
+  let unloaded = false;
+  let attempts = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  steps.push(
+    removeMainWindowCss,
+    () => cleanup(hooks),
+    () => clearTimeout(retry),
   );
 
-  // Set on unload; this copy's Quick Access panel can outlive it.
-  let unloaded = false;
-  // The main window may not exist yet while Decky is still starting up.
-  let retry: ReturnType<typeof setInterval> | undefined;
-  const applyCss = () => {
-    if (ensureMainWindowCss(getCurrentSettings()) && retry) {
-      clearInterval(retry);
-      retry = undefined;
+  const applyCss = (): boolean => {
+    try {
+      const settings = getCurrentSettings();
+      return ensureMainWindowCss(
+        settings,
+        buildToastWindowCss(settings.position),
+      );
+    } catch (error) {
+      console.warn('[AchievementCustomizer] window CSS failed', error);
+      return false;
     }
   };
-  getSettings()
-    .then((stored) => {
-      setCurrentSettings(sanitizeSettings(stored));
-      preloadAssets(getCurrentSettings());
-    })
-    .catch((error: unknown) => {
-      console.error('[AchievementCustomizer] Failed to load settings', error);
-    })
-    .finally(() => {
-      if (unloaded) return;
-      if (!ensureMainWindowCss(getCurrentSettings())) {
-        retry = setInterval(applyCss, CSS_RETRY_MS);
+  const start = (): void => {
+    retry = undefined;
+    if (unloaded) return;
+    attempts++;
+    try {
+      if (hooks.length === 0 && toastQueueReady()) {
+        const render = installToastRenderPatch();
+        if (render) {
+          hooks.push(render);
+          hooks.push(installDurationPatch());
+          hooks.push(installCompletionTracking());
+          hooks.push(installSoundPatch());
+          hooks.push(installQueuePolicy());
+        }
       }
-    });
+    } catch (error) {
+      cleanup(hooks);
+      console.warn(
+        '[AchievementCustomizer] toast hooks could not start',
+        error,
+      );
+    }
+    const cssReady = applyCss();
+    if (hooks.length > 0 && cssReady) return;
+    if (attempts < STARTUP_ATTEMPTS) {
+      retry = setTimeout(start, STARTUP_RETRY_MS);
+    } else if (hooks.length === 0) {
+      console.warn(
+        '[AchievementCustomizer] Steam toast renderer or queue unavailable',
+      );
+    }
+  };
+
+  const onSettings = ({settings}: ReturnType<typeof getSettingsSnapshot>) => {
+    if (unloaded) return;
+    setCurrentSettings(settings);
+    if (!settings.screenshotOnUnlock) cancelScreenshot();
+    preloadAssets(settings);
+    if (hooks.length === 0 && !retry && attempts >= STARTUP_ATTEMPTS) {
+      attempts = 0;
+      start();
+    } else if (attempts > 0) {
+      applyCss();
+    }
+  };
+
+  try {
+    routerHook.addRoute(EDITOR_ROUTE, Editor, {exact: true});
+    steps.push(() => routerHook.removeRoute(EDITOR_ROUTE));
+    steps.push(subscribeSettings(onSettings));
+    onSettings(getSettingsSnapshot());
+    // The backend also broadcasts edits made by a stale Quick Access panel.
+    const onSettingsChanged = (stored: Partial<ThemeSettings>) => {
+      if (!unloaded) acceptSavedSettings(stored);
+    };
+    addEventListener<[settings: Partial<ThemeSettings>]>(
+      SETTINGS_CHANGED,
+      onSettingsChanged,
+    );
+    steps.push(() => removeEventListener(SETTINGS_CHANGED, onSettingsChanged));
+  } catch (error) {
+    cleanup(steps);
+    throw error;
+  }
+  start();
+  void loadSettings().catch((error: unknown) => {
+    console.error('[AchievementCustomizer] Failed to load settings', error);
+  });
 
   return {
     name: 'Achievement Customizer',
@@ -96,26 +159,7 @@ export default definePlugin(() => {
     icon: <PaletteIcon />,
     onDismount() {
       unloaded = true;
-      // Each on its own: one that throws must not leave the rest installed,
-      // or a reload stacks a second set of patches on a stale one.
-      const steps: Array<() => void> = [
-        () => removeEventListener(SETTINGS_CHANGED, onSettingsChanged),
-        () => clearInterval(retry),
-        unpatchRender,
-        unpatchDuration,
-        stopCompletionTracking,
-        unpatchSound,
-        stopQueuePolicy,
-        () => routerHook.removeRoute(EDITOR_ROUTE),
-        removeMainWindowCss,
-      ];
-      for (const step of steps) {
-        try {
-          step();
-        } catch (error) {
-          console.error('[AchievementCustomizer] cleanup failed', error);
-        }
-      }
+      cleanup(steps);
     },
   };
 });

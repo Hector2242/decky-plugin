@@ -693,17 +693,22 @@ const GLINTS = [...Array(GROUND).keys()]
   .map((x) => pixel(x, SNOW_ROWS - depthAt(x) + 1, '#a8e4ff'))
   .join(', ');
 
-const SNOWFALL = fallingSprites({
-  name: 'flake',
-  count: 16,
-  seed: 3,
-  frames: [['W'], ['w']],
-  palettes: [{W: '#fff', w: '#dcefff'}],
-  area: {x: [20, 280], y: [-4, 44]},
-  cycle: [5, 8],
-  vector: [-2, 2],
-  steps: 24,
-});
+const snow = (sharedBlink: boolean) =>
+  fallingSprites({
+    sharedBlink,
+    name: 'flake',
+    count: 16,
+    seed: 3,
+    frames: [['W'], ['w']],
+    palettes: [{W: '#fff', w: '#dcefff'}],
+    area: {x: [20, 280], y: [-4, 44]},
+    cycle: [5, 8],
+    vector: [-2, 2],
+    steps: 24,
+  });
+
+const SNOWFALL = snow(true);
+const ORIGINAL_SNOW = snow(false);
 
 // White text gets a navy halo over the snow, mountains and walker; the title
 // and description stop short of the walker, and the % pill (which sits on it)
@@ -717,7 +722,11 @@ const TEXT = `
   .ac-decoration-space .ac-progress { padding-right: 84px; }
   .ac-toast .ac-pill { padding: 1px 6px; background: rgb(6 40 90 / 0.75); }`;
 
-function Layer(): JSX.Element {
+function Layer({
+  snowfall = SNOWFALL,
+}: {
+  snowfall?: typeof SNOWFALL;
+}): JSX.Element {
   return (
     <>
       <span className="ac-px-spr ac-px-stars" />
@@ -769,7 +778,7 @@ function Layer(): JSX.Element {
           </span>
         </span>
       ))}
-      {SNOWFALL.markup()}
+      {snowfall.markup()}
     </>
   );
 }
@@ -777,7 +786,7 @@ function Layer(): JSX.Element {
 // Under Reduce Motion the walker stands still, the ships and bolts stay hidden
 // and only the stars and glints blink. The walker's stride and bob hold each
 // pose in whole pixels; the X-wings fly smoothly.
-function css(): MotionParts {
+function css(snowfall = SNOWFALL): MotionParts {
   const legs = LEGS.map(
     ([x, phase], i) =>
       `.ac-px-leg-${i + 1} { left: ${x * 2}px; --ac-px-d: ${phase}s; }`,
@@ -873,7 +882,7 @@ function css(): MotionParts {
         ([, , color], n) =>
           `.ac-px-debris-${n + 1} { box-shadow: ${pixel(0, 0, color)}, ${pixel(1, 0, color)}; }`,
       ).join('\n')}
-      ${SNOWFALL.always}
+      ${snowfall.always}
       ${TEXT}`,
     full: `
       .ac-px-leg { animation: ac-px-stride 3.2s steps(1, end) var(--ac-px-d) infinite; }
@@ -984,15 +993,22 @@ function css(): MotionParts {
       ${volley('ac-px-volley2a', [14, 22, 30], REACH[1])}
       ${volley('ac-px-volley2b', [18, 26], REACH[1])}
       ${sparks('ac-px-sparks2', [18, 26])}
-      ${SNOWFALL.full}`,
+      ${snowfall.full}`,
     reduced: '',
   };
 }
 
 /** Star Wars Hoth theme. */
 export const hoth: Theme = {
-  Layer,
-  css,
+  Layer: () => <Layer />,
+  css: () => css(),
   background: BANDS,
   pixel: 'banded',
+};
+
+/** Platinum retains the approved scene stack and animation sheet. */
+export const hothReleased: Theme = {
+  ...hoth,
+  Layer: () => <Layer snowfall={ORIGINAL_SNOW} />,
+  css: () => css(ORIGINAL_SNOW),
 };

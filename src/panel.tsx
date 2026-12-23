@@ -3,7 +3,7 @@
  * settings.
  */
 
-import {callable, useQuickAccessVisible} from '@decky/api';
+import {useQuickAccessVisible} from '@decky/api';
 import {
   ButtonItem,
   ColorPickerModal,
@@ -15,10 +15,10 @@ import {
   ToggleField,
   showModal,
 } from '@decky/ui';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 
 import {hasDecorationBackground} from './decorations';
-import {ensureMainWindowCss} from './main_window';
+import {type ReplayState, REPLAY_QUIET_MS, nextReplay} from './preview_replay';
 import {
   type ThemeSettings,
   BANNER_STYLE_OPTIONS,
@@ -26,25 +26,25 @@ import {
   DEFAULT_SETTINGS,
   ENTRANCE_OPTIONS,
   ICON_SHAPE_OPTIONS,
+  LABEL_BORDER_OPTIONS,
   POSITION_OPTIONS,
   REVEAL_OPTIONS,
   TIER_GLOW_OPTIONS,
   TOAST_SHAPE_OPTIONS,
   changeSettings,
-  getCurrentSettings,
   hexToHsl,
   hslToHex,
   presetOptions,
-  sanitizeSettings,
-  setCurrentSettings,
 } from './settings';
+import {
+  editSettings,
+  flushSettings,
+  getSettingsSnapshot,
+  loadSettings,
+  subscribeSettings,
+} from './settings_persistence';
 import {fireTestAchievement, openEditor} from './steam';
 import {type ToastAchievement, AchievementToast} from './toast';
-
-const getSettings = callable<[], Partial<ThemeSettings>>('get_settings');
-const saveSettings = callable<[settings: ThemeSettings], boolean>(
-  'save_settings',
-);
 
 /** A Steam achievement image for samples and test toasts. */
 export const SAMPLE_IMAGE =
@@ -207,6 +207,26 @@ function ColorButton({color, label, onChange}: ColorButtonProps) {
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
+/**
+ * The preview's key (see `nextReplay`): it follows a change at once, holds
+ * while more changes keep coming, and catches up when they stop.
+ */
+function useReplayKey(look: string): string {
+  const state = useRef<ReplayState>({key: look, look, at: 0});
+  const [, redraw] = useState(0);
+  state.current = nextReplay(state.current, look, Date.now());
+  const behind = state.current.key !== look;
+  useEffect(() => {
+    if (!behind) return undefined;
+    const timer = window.setTimeout(() => {
+      state.current = {...state.current, key: state.current.look};
+      redraw((count) => count + 1);
+    }, REPLAY_QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [look, behind]);
+  return state.current.key;
+}
+
 interface PanelProps {
   /** False once Decky unloaded this copy; its panel can stay on screen. */
   isActive: () => boolean;
@@ -214,7 +234,10 @@ interface PanelProps {
 
 /** The plugin's Quick Access panel. */
 export function Panel({isActive}: PanelProps) {
-  const [settings, setSettings] = useState<ThemeSettings>(getCurrentSettings());
+  const {settings, status} = useSyncExternalStore(
+    subscribeSettings,
+    getSettingsSnapshot,
+  );
   const [loaded, setLoaded] = useState(false);
   // Steam's Reduce Motion setting reaches every CEF window as
   // prefers-reduced-motion. The panel stays mounted (alwaysRender), so it is
@@ -224,76 +247,46 @@ export function Panel({isActive}: PanelProps) {
     () => window.matchMedia(REDUCED_MOTION).matches,
   );
   // Counts openings so the preview replays its entrance each time.
-  const [opens, setOpens] = useState(0);
+  const [plays, setPlays] = useState(0);
+  const replayNow = () => setPlays((count) => count + 1);
+  const {
+    preset,
+    position,
+    screenshotOnUnlock,
+    userPresets,
+    customSound,
+    ...previewLook
+  } = settings;
+  const replay = `${plays}:${useReplayKey(JSON.stringify(previewLook))}`;
   useEffect(() => {
     if (visible) {
       setSteamReducesMotion(window.matchMedia(REDUCED_MOTION).matches);
-      setOpens((count) => count + 1);
-      // Achievement Creation may have changed them while this stayed mounted.
-      if (isActive()) {
-        setSettings(getCurrentSettings());
-      } else {
-        refreshFromBackend();
-      }
+      replayNow();
+      if (!isActive()) void refreshFromBackend();
+    } else {
+      void flushSettings();
     }
   }, [visible]);
 
-  const refreshFromBackend = () => {
-    getSettings()
-      .then((stored) => {
-        setSettings(sanitizeSettings(stored));
-      })
-      .catch((error: unknown) => {
-        console.error('[AchievementCustomizer] Failed to load settings', error);
-      });
+  const refreshFromBackend = async () => {
+    try {
+      await loadSettings();
+    } catch (error: unknown) {
+      console.error('[AchievementCustomizer] Failed to load settings', error);
+    }
   };
 
   useEffect(() => {
-    getSettings()
-      .then((stored) => {
-        const clean = sanitizeSettings(stored);
-        setSettings(clean);
-        if (!isActive()) return;
-        setCurrentSettings(clean);
-        ensureMainWindowCss(clean);
-      })
-      .catch((error: unknown) => {
-        console.error('[AchievementCustomizer] Failed to load settings', error);
-      })
-      .finally(() => {
-        setLoaded(true);
-      });
+    void refreshFromBackend().finally(() => setLoaded(true));
+    return () => {
+      void flushSettings();
+    };
   }, []);
 
   // Built-in presets never change: edits to their look turn into Custom, and
   // edits to one of the user's presets save into it.
   const update = (partial: Partial<ThemeSettings>) => {
-    if (!isActive()) {
-      // Decky keeps an unloaded copy's panel after an update; its settings can
-      // be stale (presets made since), so the change goes onto the stored ones.
-      // Its CSS would never be removed: the settings_changed broadcast reaches
-      // the loaded copy instead.
-      getSettings()
-        .then((stored) => {
-          const next = changeSettings(sanitizeSettings(stored), partial);
-          setSettings(next);
-          return saveSettings(next);
-        })
-        .catch((error: unknown) => {
-          console.error(
-            '[AchievementCustomizer] Failed to save settings',
-            error,
-          );
-        });
-      return;
-    }
-    const next = changeSettings(settings, partial);
-    setSettings(next);
-    saveSettings(next).catch((error: unknown) => {
-      console.error('[AchievementCustomizer] Failed to save settings', error);
-    });
-    setCurrentSettings(next);
-    ensureMainWindowCss(next);
+    editSettings((current) => changeSettings(current, partial));
   };
 
   if (!loaded) return null;
@@ -314,14 +307,15 @@ export function Panel({isActive}: PanelProps) {
         <PanelSectionRow>
           {/* A D-pad stop: the title bar above is sticky, so focusing it never
               scrolls the preview back into view. */}
-          <Focusable onActivate={() => {}}>
-            <AchievementToast
-              // Keyed on the settings and openings so each replays the entrance.
-              key={`${opens}:${JSON.stringify(settings)}`}
-              achievement={PREVIEW}
-              settings={settings}
-              mode="preview"
-            />
+          <Focusable onActivate={replayNow} onOKActionDescription="Replay">
+            {visible && (
+              <AchievementToast
+                key={replay}
+                achievement={PREVIEW}
+                settings={settings}
+                mode="preview"
+              />
+            )}
           </Focusable>
         </PanelSectionRow>
       </PanelSection>
@@ -370,6 +364,18 @@ export function Panel({isActive}: PanelProps) {
             }}
           />
         </PanelSectionRow>
+        {status === 'failed' && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              onClick={() => {
+                void flushSettings();
+              }}
+            >
+              Save failed. Retry
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <ButtonItem
             layout="below"
@@ -427,6 +433,24 @@ export function Panel({isActive}: PanelProps) {
             }}
           />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            label="Label Border"
+            description="Around the trophy label and unlock percentage"
+            rgOptions={LABEL_BORDER_OPTIONS}
+            selectedOption={settings.labelBorder}
+            onChange={(option) => update({labelBorder: option.data})}
+          />
+        </PanelSectionRow>
+        {settings.labelBorder !== 'off' && (
+          <PanelSectionRow>
+            <ColorButton
+              color={settings.labelBorderColor}
+              label="Label Border Color"
+              onChange={(color) => update({labelBorderColor: color})}
+            />
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       <PanelSection title="Style">

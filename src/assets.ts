@@ -10,10 +10,11 @@ const getAsset = callable<[name: string], string>('get_asset');
 
 // Data URLs of up to 2.7 MB each.
 const MAX_LOADED = 8;
+const RETRY_DELAY_MS = 250;
 const loaded = new Map<string, string>();
 const pending = new Map<string, Promise<string>>();
 
-/** Returns a stored file's data URL once loaded, '' for none or a failed read. */
+/** Returns a stored file's data URL once loaded, or '' for an unset file. */
 export function assetUrl(name: string): string | undefined {
   return name ? loaded.get(name) : '';
 }
@@ -29,7 +30,15 @@ export function loadAsset(name: string): Promise<string> {
   let request = pending.get(name);
   if (!request) {
     request = getAsset(name)
+      .then(async (url) => {
+        if (url) return url;
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, RETRY_DELAY_MS),
+        );
+        return getAsset(name);
+      })
       .then((url) => {
+        if (!url) return '';
         loaded.set(name, url);
         // Four trophies and a sound in use; older ones drop out first.
         if (loaded.size > MAX_LOADED) {

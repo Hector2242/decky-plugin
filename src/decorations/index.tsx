@@ -9,17 +9,20 @@ import type {JSX} from 'react';
 import type {MotionParts} from '../motion';
 import type {Decoration} from '../settings';
 import {halloween} from './halloween';
-import {hoth} from './hoth';
+import {hoth, hothReleased} from './hoth';
 import {DITHER, PIXEL_BASE} from './pixel_art';
 import {pixelDay} from './pixel_day';
 import {pixelNight} from './pixel_night';
 import {sakura} from './sakura';
-import {skyDay, skyNight, sparkles} from './smooth';
+import {skyDay, skyNight} from './sky';
+import {sparkles as sparklesReleased} from './smooth';
+import {sparklesRefined} from './sparkles';
 
 /** A decoration: its sprites, their CSS and an optional scene background. */
 export interface Theme {
   /** Only the theme's own sprites; DecorationLayer supplies the wrapper. */
-  Layer: () => JSX.Element;
+  /** `roll` is a number from 0 to 1 that differs from one achievement to the next. */
+  Layer: (props: {roll: number}) => JSX.Element;
   css: () => MotionParts;
   /** Card background for themes that paint their own scene. */
   background?: string;
@@ -33,7 +36,7 @@ export interface Theme {
 
 const THEMES: Record<Decoration, Theme | null> = {
   'none': null,
-  'sparkles': sparkles,
+  'sparkles': sparklesRefined,
   'sky-day': skyDay,
   'sky-night': skyNight,
   'pixel-day': pixelDay,
@@ -43,9 +46,23 @@ const THEMES: Record<Decoration, Theme | null> = {
   'pixel-hoth': hoth,
 };
 
+// Keep the approved Hoth layers and Sparkles spin for the celebration.
+// Painted skies and other backdrop colors are shared across tiers.
+const RELEASED_THEMES: Partial<Record<Decoration, Theme>> = {
+  'pixel-hoth': hothReleased,
+  'sparkles': sparklesReleased,
+};
+
+function themeOf(decoration: Decoration, released: boolean): Theme | null {
+  return (released && RELEASED_THEMES[decoration]) || THEMES[decoration];
+}
+
 /** Returns the card background of a decoration that paints its own scene. */
-export function decorationBackground(decoration: Decoration): string | null {
-  return THEMES[decoration]?.background ?? null;
+export function decorationBackground(
+  decoration: Decoration,
+  released = false,
+): string | null {
+  return themeOf(decoration, released)?.background ?? null;
 }
 
 /** Whether the decoration paints the whole card background. */
@@ -55,11 +72,28 @@ export function hasDecorationBackground(decoration: Decoration): boolean {
 
 interface DecorationLayerProps {
   variant: Decoration;
+  /** The scene as a platinum toast keeps it. */
+  released?: boolean;
+  /** Text that differs between achievements: a scene may vary itself by it. */
+  seed?: string;
+}
+
+// A number from 0 to 1 out of a text (FNV-1a), the same for the same text.
+function rollOf(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  }
+  return (hash >>> 0) / 0x100000000;
 }
 
 /** Renders a decoration's sprites inside the shared `.ac-decoration` box. */
-export function DecorationLayer({variant}: DecorationLayerProps) {
-  const theme = THEMES[variant];
+export function DecorationLayer({
+  variant,
+  released = false,
+  seed = '',
+}: DecorationLayerProps) {
+  const theme = themeOf(variant, released);
   if (!theme) return null;
   const {Layer, pixel} = theme;
   return (
@@ -68,7 +102,7 @@ export function DecorationLayer({variant}: DecorationLayerProps) {
         [1, 2, 3].map((i) => (
           <span key={i} className={`ac-px-dither ac-px-d${i}`} />
         ))}
-      <Layer />
+      <Layer roll={rollOf(seed)} />
     </div>
   );
 }
@@ -87,12 +121,20 @@ const DECORATION_BASE = `
   }`;
 
 /** Returns the CSS of a decoration, shared base rules included. */
-export function decorationCss(decoration: Decoration): MotionParts {
-  const theme = THEMES[decoration];
+const sheets = new Map<Theme, MotionParts>();
+export function decorationCss(
+  decoration: Decoration,
+  released = false,
+): MotionParts {
+  const theme = themeOf(decoration, released);
   if (!theme) return NO_DECORATION;
+  const cached = sheets.get(theme);
+  if (cached) return cached;
   const parts = theme.css();
   const base = [DECORATION_BASE];
   if (theme.pixel) base.push(PIXEL_BASE);
   if (theme.pixel === 'banded') base.push(DITHER);
-  return {...parts, always: `${base.join('\n')}\n${parts.always}`};
+  const sheet = {...parts, always: `${base.join('\n')}\n${parts.always}`};
+  sheets.set(theme, sheet);
+  return sheet;
 }

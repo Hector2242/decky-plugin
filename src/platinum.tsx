@@ -9,12 +9,8 @@
 
 import {type MotionParts, sheetSteps} from './motion';
 import {FX_COLUMNS, FX_FRAME, FX_ROWS, FX_TAGS} from './platinum_fx';
-import {
-  CHALICE_FX_BOX,
-  CHALICE_OUTLINE,
-  CHALICE_SEAT,
-  TrophyIcon,
-} from './trophy_icon';
+import {CHALICE_OUTLINE} from './trophy_art';
+import {CHALICE_FX_BOX, CHALICE_SEAT, TrophyIcon} from './trophy_icon';
 
 const sum = (times: readonly number[]): number =>
   times.reduce((total, time) => total + time, 0);
@@ -83,8 +79,8 @@ const GROW_LENGTH_MS = 600;
 // middle.
 const COOL_MS = BURST_MS + 70;
 const COOL_LENGTH_MS = 360;
-// Cooled, a band of light crosses the metal and each diamond fires as it
-// passes: the crest's, the big one, the plaque's.
+// Cooled, a band of light crosses the metal and each stone fires as it
+// passes: the crest's diamond, the big one, the badge on the plinth.
 const SWEEP_MS = COOL_MS + COOL_LENGTH_MS + 60;
 const SWEEP_LENGTH_MS = 700;
 const GLINT_MS = 280;
@@ -192,14 +188,15 @@ const RAYS: Array<[deg: number, length: number, width: number]> = [
   [251, 33, 3],
   [318, 27, 2.5],
 ];
-// The points of the bowl that catch the band as it crosses, left to right: x
-// and y in the chalice's 64-unit drawing, and how tall the glint is there.
+// The points of the bowl that catch the band as it crosses, left to right
+// (the tips of its horns and petals, and the right horn's flank): x and y in
+// the 64 units of the chalice's box, and how tall the glint is there.
 const GLINTS: Array<[x: number, y: number, size: number]> = [
-  [12.5, 3, 12],
-  [20.2, 3.8, 8],
-  [43.8, 3.8, 8],
-  [51.5, 3, 12],
-  [50.5, 15.3, 7],
+  [14.5, 2.4, 12],
+  [22.5, 2.7, 8],
+  [40.4, 2.6, 8],
+  [49.3, 2.4, 12],
+  [50.4, 13.8, 7],
 ];
 // A four-point star, taller than wide.
 const STAR =
@@ -327,7 +324,7 @@ export function PlatinumEffects({trophyUrl}: {trophyUrl: string}) {
                   <img src={trophyUrl} alt="" />
                 ) : (
                   <>
-                    <TrophyIcon chalice hero />
+                    <TrophyIcon tier="platinum" />
                     <i className="ac-sprite ac-twinkle ac-plat-crest">
                       <b />
                     </i>
@@ -698,9 +695,10 @@ export function platinumCss(): MotionParts {
         rotate: 24deg;
         background: linear-gradient(90deg, rgb(255 255 255 / 0) 8%, rgb(255 255 255 / 0.78) 9%, rgb(255 255 255 / 0.78) 46%, rgb(255 255 255 / 0) 47%, rgb(255 255 255 / 0) 66%, rgb(255 255 255 / 0.6) 67%, rgb(255 255 255 / 0.6) 78%, rgb(255 255 255 / 0) 79%);
       }
-      /* The small diamonds' glints, smaller than the big one's. */
-      .ac-plat-crest { top: ${stone(7.6 / 64)}; scale: 0.5; }
-      .ac-plat-plaque { top: ${stone(53.6 / 64)}; scale: 0.42; }`,
+      /* The glints of the crest's diamond and of the badge on the plinth,
+         smaller than the big diamond's. */
+      .ac-plat-crest { top: ${stone(7.4 / 64)}; scale: 0.5; }
+      .ac-plat-plaque { top: ${stone(53.9 / 64)}; scale: 0.42; }`,
     full: `
       .ac-plat-fx, .ac-plat-fly, .ac-plat-burst, .ac-plat-debris, .ac-plat-comets, .ac-plat-heat { opacity: 1; }
 
@@ -747,7 +745,6 @@ export function platinumCss(): MotionParts {
         animation: ac-plat-dim ${CRUSH_MS - SPARK_MS}ms ease-in ${SPARK_MS}ms forwards;
       }
       @keyframes ac-plat-dim { to { opacity: 0.6; } }
-      @keyframes ac-plat-fade { to { opacity: 0; } }
       @keyframes ac-plat-wait { from, to { display: none; } }
       @keyframes ac-plat-crush {
         0% { scale: 1 1; animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5); }
@@ -1066,8 +1063,6 @@ export function platinumCss(): MotionParts {
       .ac-plat-body .ac-twinkle b { animation-delay: ${TWINKLE_MS}ms; animation-iteration-count: 1; }
       .ac-plat-body .ac-plat-crest b { animation-delay: ${SWEEP_MS + 200}ms; }
       .ac-plat-body .ac-plat-plaque b { animation-delay: ${SWEEP_MS + 430}ms; }
-      /* Its small stones go as it shrinks: the seat's chalice has none. */
-      .ac-plat-body .ac-stones { animation: ac-plat-fade 260ms linear ${FLY_MS + 60}ms forwards; }
 
       /* It stands still (a scale running under it would keep it drawn at its
          largest size and shown soft), then dips and hops over to the seat and

@@ -6,7 +6,7 @@
 
 import type {JSX} from 'react';
 
-import {LOOP_CYCLES, cycled} from '../motion';
+import {LOOP_CYCLES, cycled} from '../animation_cycles';
 
 /** Where a sprite is drawn and how big its pixels are. */
 interface SpriteOptions {
@@ -256,6 +256,8 @@ export const PIXEL_BASE = `
 interface FallingOptions {
   /** Class prefix: sprites are .ac-px-{name}, numbered .ac-px-{name}-1 and up. */
   name: string;
+  /** Single-pixel frames of the same palette can share one stepped color. */
+  sharedBlink?: boolean;
   count: number;
   seed: number;
   /** Two ASCII frames the sprite flutters between. */
@@ -355,22 +357,52 @@ export function fallingSprites(options: FallingOptions): FallingSprites {
     ];
   });
 
+  // One inherited color switches every snowflake at the same instant.
+  // Only the two tiny dot colors change every 300 ms. Each flake keeps
+  // its own compositor path, delay and fading without duplicating it.
+  const colors = options.sharedBlink
+    ? options.frames.map(([key]) => options.palettes[0][key])
+    : null;
   return {
     markup: () =>
-      [...sprites.keys()].map((i) => {
-        const p = i % options.palettes.length;
-        return (
-          <span key={i} className={`ac-px-${name} ac-px-${name}-${i + 1}`}>
-            <span className={`ac-px-spr ac-px-${name}-a${p}`} />
-            <span className={`ac-px-spr ac-px-${name}-b${p}`} />
-          </span>
-        );
-      }),
+      colors
+        ? [
+            <span key={name} className={`ac-px-${name}-plane`}>
+              {sprites.map((_, i) => (
+                <span
+                  key={i}
+                  className={`ac-px-spr ac-px-${name} ac-px-${name}-${i + 1}`}
+                />
+              ))}
+            </span>,
+          ]
+        : [...sprites.keys()].map((i) => {
+            const p = i % options.palettes.length;
+            return (
+              <span key={i} className={`ac-px-${name} ac-px-${name}-${i + 1}`}>
+                <span className={`ac-px-spr ac-px-${name}-a${p}`} />
+                <span className={`ac-px-spr ac-px-${name}-b${p}`} />
+              </span>
+            );
+          }),
     always: `
       .ac-px-${name} { opacity: 0; }
-      ${frameRules.join('\n')}
+      ${colors ? '' : frameRules.join('\n')}
       ${startRules.join('\n')}`,
     full: `
+      ${
+        colors
+          ? `
+      .ac-px-${name}-plane { inset: 0; animation: ${loop(`ac-px-tint-${name}`)(0.6)}; }
+      .ac-px-${name}-plane > span { box-shadow: ${pixel(0, 0, 'currentColor')}; }
+      @keyframes ac-px-tint-${name} {
+        ${cycled([
+          [0, `color: ${colors[0]};`],
+          [50, `color: ${colors[1]};`],
+        ])}
+      }`
+          : ''
+      }
       .ac-px-${name} {
         animation: ac-px-fall-${name} var(--ac-pt-t) linear var(--ac-pt-d) infinite;
       }

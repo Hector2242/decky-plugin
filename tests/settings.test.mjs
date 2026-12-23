@@ -51,6 +51,25 @@ test('built-in presets never change; edits become Custom or save into the user p
   assert.equal(deleted.userPresets.length, 0);
 });
 
+test('label borders are opt-in, sanitized and saved with each custom look', () => {
+  const {labelBorder, labelBorderColor, ...older} = S.DEFAULT_SETTINGS;
+  assert.equal(labelBorder, 'off');
+  assert.equal(S.sanitizeSettings(older).preset, 'xbox');
+  const invalid = S.sanitizeSettings({...older, labelBorder: 'invalid', labelBorderColor: 'red; color: blue'});
+  assert.equal(invalid.labelBorder, 'off');
+  assert.equal(invalid.labelBorderColor, labelBorderColor);
+  const edited = S.changeSettings(invalid, {labelBorder: 'outline', labelBorderColor: '#FA0'});
+  assert.equal(edited.preset, 'custom');
+  const saved = S.addUserPreset(edited, 'Amber');
+  const filled = S.changeSettings(saved, {labelBorder: 'filled'});
+  const builtin = S.changeSettings(filled, {preset: 'sky-day'});
+  assert.equal(builtin.labelBorder, 'off');
+  const restored = S.changeSettings(builtin, {preset: saved.preset});
+  assert.equal(restored.labelBorder, 'filled');
+  assert.equal(restored.labelBorderColor, '#ffaa00');
+  assert.equal(S.changeSettings(restored, {labelBorder: 'off'}).labelBorderColor, '#ffaa00');
+});
+
 test('a stored built-in preset with a missing color stays that preset', () => {
   const {primaryColor, ...rest} = S.PRESETS.xbox;
   assert.equal(S.sanitizeSettings({...rest, preset: 'xbox'}).preset, 'xbox');
@@ -134,4 +153,32 @@ test('the trophy glow is a whitelisted preference that presets leave alone, and 
   const block = python.slice(from, python.indexOf('\n}\n', from));
   const keys = [...block.matchAll(/^    "(\w+)":/gm)].map(([, key]) => key);
   assert.deepEqual(keys.sort(), Object.keys(S.DEFAULT_SETTINGS).sort());
+});
+
+test('only untouched built-in palettes migrate and saved copies keep their colors', () => {
+  const old = {...S.DEFAULT_SETTINGS, secondaryColor: '#0e6b0e', descColor: '#a0d9a0'};
+  assert.deepEqual(S.sanitizeSettings(old), S.sanitizeSettings(S.DEFAULT_SETTINGS));
+  for (const look of [{...old, preset: 'custom'}, {...old, borderRadius: 18}, {...old, preset: 'user-1', userPresets: [{...old, id:'user-1', name:'Mine'}]}]) {
+    assert.equal(S.sanitizeSettings(look).descColor, old.descColor);
+  }
+});
+
+test('restore original Xbox and Nintendo gradients only on unchanged built-ins', () => {
+  for (const [preset, darker, original] of [['xbox', '#054b0c', '#0e6b0e'], ['nintendo', '#930d22', '#c20010']]) {
+    const look = {...S.DEFAULT_SETTINGS, ...S.PRESETS[preset], preset, secondaryColor: darker};
+    const restored = S.sanitizeSettings(look);
+    assert.equal(restored.preset, preset);
+    assert.equal(restored.secondaryColor, original);
+    assert.equal(S.sanitizeSettings({...look, preset: 'custom'}).secondaryColor, darker);
+  }
+});
+
+test('description line count survives storage and controls the height of the editable box', () => {
+  const one = S.sanitizeLayout({descriptionLines: 1});
+  assert.equal(S.sanitizeLayout(one).descriptionLines, 1);
+  for (const descriptionLines of [undefined, 0, 3, '1', null]) {
+    const two = S.sanitizeLayout({descriptionLines});
+    assert.equal(two.descriptionLines, 2);
+    assert.equal(S.partBox(two, 'desc').height, 2 * S.partBox(one, 'desc').height);
+  }
 });

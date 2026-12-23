@@ -5,14 +5,7 @@
  * own presets.
  */
 
-import {
-  FileSelectionType,
-  addEventListener,
-  callable,
-  openFilePicker,
-  removeEventListener,
-  toaster,
-} from '@decky/api';
+import {FileSelectionType, callable, openFilePicker, toaster} from '@decky/api';
 import {
   ConfirmModal,
   DialogButton,
@@ -30,9 +23,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {loadAsset} from './assets';
+import {editorPartBox} from './editor_layout';
 import {SAMPLE_IMAGE} from './panel';
 import {
   type LayoutPart,
@@ -50,30 +45,28 @@ import {
   MAX_LABEL,
   MAX_PRESET_NAME,
   MAX_USER_PRESETS,
-  SETTINGS_CHANGED,
   SIZE_RANGE,
   TROPHY_TIERS,
   addUserPreset,
   assetLabel,
   changeSettings,
   deleteUserPreset,
-  getCurrentSettings,
   maxPosition,
   maxSize,
-  partBox,
   presetName,
   presetOptions,
   renameUserPreset,
   sanitizeLayout,
-  sanitizeSettings,
-  setCurrentSettings,
 } from './settings';
+import {
+  editSettings,
+  flushSettings,
+  getSettingsSnapshot,
+  subscribeSettings,
+} from './settings_persistence';
 import {closeEditor, fireTestAchievement} from './steam';
 import {type ToastAchievement, AchievementToast, UNLOCK_LABEL} from './toast';
 
-const saveSettings = callable<[settings: ThemeSettings], boolean>(
-  'save_settings',
-);
 const getHome = callable<[], string>('get_home');
 const importAsset = callable<[kind: AssetKind, path: string], string>(
   'import_asset',
@@ -82,7 +75,6 @@ const importAsset = callable<[kind: AssetKind, path: string], string>(
 // Dragging snaps to this many card px; sliders move in 2px steps.
 const GRID = 4;
 // Saved after a pause, so a slider drag does not write every step.
-const SAVE_DELAY_MS = 400;
 const SELECTED = '#1a9fff';
 const PAGE_BACKGROUND = '#171a21';
 
@@ -339,11 +331,17 @@ function Canvas({settings, scale, selected, onSelect, onCommit}: CanvasProps) {
     setDraft(clean);
   };
 
+  const cancelGesture = () => {
+    gesture.current = null;
+    draftRef.current = null;
+    setDraft(null);
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     // A primary pointer starts a new touch: drop a gesture whose end was lost.
-    if (event.isPrimary) gesture.current = null;
+    if (event.isPrimary && gesture.current) cancelGesture();
     let current = gesture.current;
     if (!current) {
       const hit = (event.target as Element)
@@ -351,13 +349,13 @@ function Canvas({settings, scale, selected, onSelect, onCommit}: CanvasProps) {
         ?.getAttribute('data-part');
       const part = (hit ?? 'card') as Selection;
       onSelect(part);
-      current = {part, start: layout, from: new Map(), at: new Map()};
+      current = {part, start: settings.layout, from: new Map(), at: new Map()};
       gesture.current = current;
     }
     // A third finger is ignored.
     if (current.at.size >= 2) return;
     current.at.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    current.start = draftRef.current ?? layout;
+    current.start = draftRef.current ?? settings.layout;
     current.from = new Map(current.at);
   };
 
@@ -437,10 +435,15 @@ function Canvas({settings, scale, selected, onSelect, onCommit}: CanvasProps) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
+        onPointerCancel={(event) => {
+          if (gesture.current?.at.has(event.pointerId)) cancelGesture();
+        }}
+        onLostPointerCapture={(event) => {
+          if (gesture.current?.at.has(event.pointerId)) cancelGesture();
+        }}
       >
         {LAYOUT_PARTS.filter((name) => layout[name].show).map((name) => {
-          const box = partBox(layout, name);
+          const box = editorPartBox(layout, name, settings.decorativeElements);
           return (
             <div
               key={name}
@@ -467,74 +470,50 @@ function Canvas({settings, scale, selected, onSelect, onCommit}: CanvasProps) {
 
 /** The Achievement Creation page, opened from the Quick Access panel. */
 export function Editor() {
-  const [settings, setSettings] = useState(getCurrentSettings);
+  const {settings, status} = useSyncExternalStore(
+    subscribeSettings,
+    getSettingsSnapshot,
+  );
   const [selected, setSelected] = useState<Selection>('title');
   const [scale, setScale] = useState(2.5);
   const pageRef = useRef<HTMLDivElement>(null);
-  const unsaved = useRef<ThemeSettings | null>(null);
-  const saveTimer = useRef<number | undefined>(undefined);
-  const lastSaved = useRef('');
+  const finishing = useRef(false);
 
   // The card at up to 3x, in half steps, to fit the page.
   useLayoutEffect(() => {
-    const width = pageRef.current?.clientWidth ?? 0;
-    if (width <= 0) return;
-    const fit = Math.floor(((width - 48) / CARD_WIDTH) * 2) / 2;
-    setScale(Math.max(1.5, Math.min(3, fit)));
+    const page = pageRef.current;
+    if (!page) return;
+    const measure = () => {
+      if (!page.clientWidth) return;
+      const fit = Math.floor(((page.clientWidth - 48) / CARD_WIDTH) * 2) / 2;
+      setScale(Math.max(1.5, Math.min(3, fit)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
   }, []);
-
-  const flush = (): Promise<unknown> => {
-    window.clearTimeout(saveTimer.current);
-    const next = unsaved.current;
-    unsaved.current = null;
-    if (!next) return Promise.resolve();
-    lastSaved.current = JSON.stringify(next);
-    return saveSettings(next).catch((error: unknown) => {
-      console.error('[AchievementCustomizer] Failed to save settings', error);
-    });
-  };
-
-  // Shows at once (the toast hooks read the current settings) and saves after
-  // a pause.
-  const commit = (next: ThemeSettings) => {
-    setSettings(next);
-    setCurrentSettings(next);
-    unsaved.current = next;
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void flush();
-    }, SAVE_DELAY_MS);
-  };
-
-  // What every change builds on: an edit still waiting to be saved (the echo
-  // of the save before it must not undo it), else the current settings, in
-  // case Quick Access changed something meanwhile.
-  const latest = (): ThemeSettings => unsaved.current ?? getCurrentSettings();
 
   // Built-in presets never change: see changeSettings.
   const apply = (partial: Partial<ThemeSettings>) => {
-    commit(changeSettings(latest(), partial));
+    editSettings((current) => changeSettings(current, partial));
   };
 
-  useEffect(() => {
-    // Changes made in Quick Access while this page is open.
-    const onChanged = (stored: Partial<ThemeSettings>) => {
-      const fresh = sanitizeSettings(stored);
-      if (JSON.stringify(fresh) !== lastSaved.current) setSettings(fresh);
-    };
-    addEventListener<[settings: Partial<ThemeSettings>]>(
-      SETTINGS_CHANGED,
-      onChanged,
-    );
-    return () => {
-      removeEventListener(SETTINGS_CHANGED, onChanged);
-      void flush();
-    };
-  }, []);
+  useEffect(
+    () => () => {
+      finishing.current = false;
+      void flushSettings();
+    },
+    [],
+  );
 
   const {layout} = settings;
-  const setLayout = (next: ToastLayout) => {
-    apply({layout: {...next, custom: true}});
+  const setLayout = (change: (layout: ToastLayout) => ToastLayout) => {
+    editSettings((current) =>
+      changeSettings(current, {
+        layout: {...change(current.layout), custom: true},
+      }),
+    );
   };
 
   // A trophy image for one tier, or the sound.
@@ -543,15 +522,13 @@ export function Editor() {
     const current =
       kind === 'trophy' ? settings.trophyImages[tier] : settings.customSound;
     const store = (name: string) => {
-      apply(
-        kind === 'trophy'
-          ? {
-              trophyImages: {
-                ...latest().trophyImages,
-                [tier]: name,
-              },
-            }
-          : {customSound: name},
+      editSettings((current) =>
+        changeSettings(
+          current,
+          kind === 'trophy'
+            ? {trophyImages: {...current.trophyImages, [tier]: name}}
+            : {customSound: name},
+        ),
       );
     };
     const pick = async () => {
@@ -641,7 +618,7 @@ export function Editor() {
           scale={scale}
           selected={selected}
           onSelect={setSelected}
-          onCommit={setLayout}
+          onCommit={(next) => setLayout(() => next)}
         />
       </div>
 
@@ -687,7 +664,7 @@ export function Editor() {
                 editableValue
                 valueSuffix="px"
                 onChange={(size) => {
-                  setLayout(withSize(layout, part, size));
+                  setLayout((current) => withSize(current, part, size));
                 }}
               />
               <SliderField
@@ -700,7 +677,7 @@ export function Editor() {
                 editableValue
                 valueSuffix="px"
                 onChange={(x) => {
-                  setLayout(withPart(layout, part, {x}));
+                  setLayout((current) => withPart(current, part, {x}));
                 }}
               />
               <SliderField
@@ -713,7 +690,7 @@ export function Editor() {
                 editableValue
                 valueSuffix="px"
                 onChange={(y) => {
-                  setLayout(withPart(layout, part, {y}));
+                  setLayout((current) => withPart(current, part, {y}));
                 }}
               />
               {part === 'badge' || part === 'label' || part === 'desc' ? (
@@ -721,7 +698,7 @@ export function Editor() {
                   label="Show"
                   checked={layout[part].show}
                   onChange={(show) => {
-                    setLayout(withPart(layout, part, {show}));
+                    setLayout((current) => withPart(current, part, {show}));
                   }}
                 />
               ) : null}
@@ -737,7 +714,7 @@ export function Editor() {
               editableValue
               valueSuffix="px"
               onChange={(height) => {
-                setLayout({...layout, height});
+                setLayout((current) => ({...current, height}));
               }}
             />
           )}
@@ -775,7 +752,7 @@ export function Editor() {
                       : `${presetName(settings)} copy`
                   }
                   onDone={(name) => {
-                    commit(addUserPreset(latest(), name));
+                    editSettings((current) => addUserPreset(current, name));
                   }}
                 />,
               );
@@ -794,7 +771,9 @@ export function Editor() {
                       action="Rename"
                       initial={userPreset.name}
                       onDone={(name) => {
-                        commit(renameUserPreset(latest(), userPreset.id, name));
+                        editSettings((current) =>
+                          renameUserPreset(current, userPreset.id, name),
+                        );
                       }}
                     />,
                   );
@@ -810,7 +789,9 @@ export function Editor() {
                       strDescription="The toast keeps this look as Custom until you pick another preset."
                       strOKButtonText="Delete"
                       onOK={() => {
-                        commit(deleteUserPreset(latest(), userPreset.id));
+                        editSettings((current) =>
+                          deleteUserPreset(current, userPreset.id),
+                        );
                       }}
                     />,
                   );
@@ -853,7 +834,7 @@ export function Editor() {
           </DialogButton>
           <DialogButton
             onClick={() => {
-              void flush();
+              void flushSettings();
               fireTestAchievement(SAMPLE);
             }}
           >
@@ -866,7 +847,18 @@ export function Editor() {
           >
             Reset layout
           </DialogButton>
-          <DialogButton onClick={closeEditor}>Done</DialogButton>
+          <DialogButton
+            onClick={() => {
+              if (finishing.current) return;
+              finishing.current = true;
+              void flushSettings().then((saved) => {
+                if (saved && finishing.current) closeEditor();
+                finishing.current = false;
+              });
+            }}
+          >
+            {status === 'failed' ? 'Save failed. Retry' : 'Done'}
+          </DialogButton>
         </Focusable>
       </div>
     </div>

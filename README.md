@@ -2,9 +2,8 @@
 
 Achievement Customizer is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)
 plugin that gives your Steam Deck achievement pop-ups the look and feel of a console unlock.
-It takes over Steam's own notification right where it appears, so there's nothing to time, unlocks
-never show up twice, and the toast you preview in the Quick Access menu is exactly the one you get
-in game.
+It styles Steam’s own notification. You can preview an unlock in Quick Access or send a test
+through Steam to see it in its in-game position.
 
 ![Achievement Customizer presets](assets/store.png)
 
@@ -26,20 +25,26 @@ notifications in the same spot, so friend and download notifications move there 
 
 ## Themes
 
-Twelve presets get you started: Xbox, PlayStation, Steam, Nintendo, Gold, Midnight, Sky Day, Sky
+The 13 presets include Xbox, PlayStation, Steam, Nintendo, Gold, Midnight, Sky Day, Sky
 Night, Pixel Day, Pixel Night, Cherry Blossom, Halloween and Hoth. Each one brings its own colors, shape
 and entrance.
 
 ![Pixel Day, Pixel Night, Cherry Blossom, Halloween, Gold and a progress toast](docs/screenshots/themes.png)
 
-You can also put a little animated scene behind the text, with any theme you like. There's a
-simple sparkle overlay, drifting clouds and a warm sun by day, twinkling stars and a crescent moon
-by night, and 16-bit pixel versions of both with birds, a shooting star and plenty of sparkle.
-Cherry Blossom fills the card with blossoming branches and drifting petals. Halloween is a moonlit
-graveyard with bats, ghosts, a twisted old tree and a row of tombstones. Hoth is a snowfield where an
-AT-AT walks and fires red lasers at two X-wings that dive in to attack: one is shot down, the other
-climbs away. The skies are painted from
-your Primary and Secondary colors, so if you change them, the whole scene changes with you.
+Add an animated scene to any theme. **Pixel Day** puts a turning windmill on a grassy hill
+under drifting clouds. In **Pixel Night**, smoke rises from a lakeside cabin and light
+from its windows ripples across the water.
+
+In **Sky Day**, a distant airliner climbs away from the sun, trailing two fading contrails.
+In **Sky Night**, a satellite with blue solar panels crosses the stars and sets behind the
+clouds by the moon. Primary and Secondary change the sky colors.
+
+[Watch all four scenes together](docs/screenshots/animated-scenes.mp4) or
+[see the native Steam Deck notifications](docs/screenshots/scenes-deck.png).
+
+Cherry Blossom fills the card with flowering branches and drifting petals. Bats and ghosts
+move through Halloween’s moonlit graveyard. In Hoth, two X-wings dive toward a walker firing
+across the snow. For a quieter effect, try the Sparkles overlay.
 
 ## Trophy tiers and progress
 
@@ -59,16 +64,16 @@ The platinum gets its own moment whenever a reveal is on: the toast arrives as u
 it is pulled into a single point of light (its words, its artwork, and the card itself, crushed
 to a line). The point has to hold it all for a couple of seconds, a mass of light heaving against its shell harder and faster, until it bursts and the toast comes back platinum,
 with a jewelled platinum chalice growing white-hot out of the light in the middle. The chalice then takes the icon's
-place, with a brighter platinum glow. It stays on screen for at least 12 seconds, and with
-Steam's Reduce Motion it simply fades over. When you make progress on an achievement
+place, with a brighter platinum glow. The full celebration lasts at least 12 seconds.
+With Reduce Motion, the card fades in and uses your selected duration. When you make progress on an achievement
 without unlocking it yet, the toast is labelled **Progress** and shows a progress bar instead of the
 description. It keeps its tier's colors and rarity, but only an unlock gets the tier's name and its trophy.
 
 An unlock never waits behind progress. Steam shows one toast at a time, so when an achievement
 unlocks, its toast moves ahead of any progress toasts that are still waiting, and progress for that
 same achievement is dropped as out of date. A progress toast that is on screen fades out to make
-room: if it belongs to another achievement and you had less than 2.5 seconds to read it, it comes
-back after the unlock (and plays its sound again). Unlocks never interrupt each other, and with no
+room. If it belongs to another achievement and you had less than 2.5 seconds to read it, it comes
+back silently after the unlock. Unlocks never interrupt each other, and with no
 unlock waiting a progress toast stays for its whole time.
 
 ## Make it yours
@@ -79,12 +84,17 @@ Everything lives in the Quick Access menu. You can change the primary, secondary
 description colors, choose a gradient, solid or glass banner, and tweak the icon shape and border,
 corner rounding, glow strength, shine sweep and how long the toast stays on screen.
 
-The preview at the top replays your changes as you make them. The test buttons send real
-achievement notifications through Steam, so you see and hear exactly what an unlock will look like
-without anything piling up in your notification tray.
+Under **Colors → Label Border**, choose **Outline** or **Filled** to frame the trophy
+label and unlock percentage separately. **Label Border Color** changes both. The default is
+**Off**. Save the look as a preset in Achievement Creation to keep it when switching themes.
 
-Toasts play their full animations by default, even with Reduce Motion on in Steam (Settings ›
-Accessibility). Turn off **Animate anyway** in the plugin if you'd rather have them fade gently.
+Select **Preview** to replay the entrance. The five **Test Toasts** buttons below it send
+notifications through Steam. Choose **Platinum** to see the celebration. Tests follow your
+sound and screenshot settings and stay out of the notification tray.
+
+New installations follow Steam’s **Reduce Motion** setting under Settings › Accessibility.
+With Reduce Motion enabled, use **Animate anyway** to restore full animation. Updating keeps
+your saved choice.
 
 If a toast ever goes missing, the plugin's log tells you where: every achievement notification
 leaves a line as Steam hands it over, as it is shown, as its trophy lands and as it leaves
@@ -98,7 +108,7 @@ the toast blown up over a grid. Tap a part (icon, badge, label, title, descripti
 itself) to select it, drag it along the grid with a finger and pinch to make it bigger or smaller.
 The sliders below set exact sizes and positions, and you can tap their numbers to type a value, so
 everything also works with the controller when your Deck is docked. The badge, label and
-description can be hidden. **Reset layout** brings back the standard one.
+description can be hidden. **Reset layout** brings back the standard layout.
 
 From the same page you can:
 

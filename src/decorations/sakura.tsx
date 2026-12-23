@@ -18,7 +18,11 @@ import {
 
 // Dark text over pink blossoms keeps a soft white halo.
 const TEXT = `
-  .ac-title, .ac-desc, .ac-eyebrow {
+  .ac-gold .ac-eyebrow, .ac-gold .ac-pill { color: #79440a; }
+  .ac-silver .ac-eyebrow, .ac-silver .ac-pill { color: #534763; }
+  .ac-platinum .ac-eyebrow, .ac-platinum .ac-pill { color: #304666; }
+  .ac-plain .ac-eyebrow { color: var(--ac-text); }
+  .ac-title, .ac-desc, .ac-eyebrow, .ac-progress {
     text-shadow: 0 0 2px #fff, 0 0 4px rgb(255 243 247 / 0.95), 0 1px 0 rgb(255 255 255 / 0.8);
   }`;
 

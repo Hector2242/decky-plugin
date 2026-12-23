@@ -70,28 +70,145 @@ const animations = (css) => [...css.matchAll(/animation:([^;]*);/g)].flatMap(([,
     return [item.trim().split(/\s+/)[0], duration, delay];
   }));
 
-test('Blood is the released curtain of drips for every tier, and fits inside the display time', () => {
-  // The user rejected a redesign of it on sight (2026-12-13): the drips stay as released.
+test('Laser Blast keeps transparent face art clear until the fireball peaks', () => {
+  const css = full('bullets');
+  const list = animations(css);
+  const [, , firstShot] = list.find(([name]) => name === 'ac-laser-0');
+  const [, fireFrameLength, fireStart] = list.find(([name]) => name === 'ac-fireball');
+  const [, gateLength, gateStart] = list.find(([name]) => name === 'ac-unseen');
+  const [, , faceGone] = list.find(([name]) => name === 'ac-gone');
+  assert.match(css, /\.ac-trophy \{[^}]*ac-unseen 1ms \d+ms backwards,[^}]*ac-settle/s);
+  assert.equal(firstShot, 1935);
+  assert.equal(gateStart + gateLength, fireStart + fireFrameLength / 3);
+  assert.equal(gateStart + gateLength, faceGone);
+  assert.equal(M.revealSettledMs('bullets', 5000), 3065);
+  const hoth = M.revealCss('bullets', 5000, false, {preserveHoth: true}).full;
+  assert.doesNotMatch(hoth, /ac-unseen/);
+  assert.equal(animations(hoth).find(([name]) => name === 'ac-laser-0')[2], 1830);
+});
+
+test('Pixel Eater centers its actual length and the jaws follow the stair edge', () => {
+  const css = full('pixels');
+  const [, length, start] = animations(css).find(([name]) => name === 'ac-eaten');
+  assert.equal(length, 945);
+  assert.equal(start, 2028);
+  for (const size of [24, 40, 48, 80]) {
+    for (const alien of css.matchAll(/@keyframes ac-alien-\d \{(.*?)100% \{ opacity: 0; \} \}/gs)) {
+      const poses = [...alien[1].matchAll(/([\d.]+)% \{\s*opacity: 1;\s*translate: calc\(var\(--ac-icon-size\) \/ 8 \* ([\d.]+) - 5px\) calc\(var\(--ac-icon-size\) \/ 8 \* ([\d.]+) - 5px\);/g)];
+      assert.ok(poses.length > 0);
+      for (const [, percent, x, y] of poses) {
+        const bite = Math.min(12, Math.round(Number(percent) * length / 7000));
+        assert.equal(Number(x) * size / 8, (Math.floor(Number(y)) + bite - 7) * size / 8);
+      }
+    }
+  }
+});
+
+test('Retro shows the semantic rows together with the established 33ms beats', () => {
+  const css = M.motionCss('retro').full;
+  assert.match(css, /\.ac-text > \.ac-eyebrow \{ animation: ac-retro-show 466ms/);
+  assert.match(css, /\.ac-text > \.ac-title \{ animation: ac-retro-show 500ms/);
+  assert.match(css, /\.ac-text > :is\(\.ac-desc, \.ac-progress\) \{ animation: ac-retro-show 533ms/);
+  assert.match(css, /round\(nearest, var\(--ac-retro-w, 292\)/);
+  assert.match(css, /round\(nearest, var\(--ac-retro-h, 87\)/);
+  assert.doesNotMatch(css, /nth-child/);
+  assert.equal(M.RETRO_PROGRESS_MS, 533);
+  const hoth = M.motionCss('retro', undefined, {preserveHoth: true}).full;
+  assert.match(hoth, /:nth-child\(3\) \{ animation: ac-retro-show 533ms/);
+  assert.doesNotMatch(hoth, /round\(nearest/);
+});
+
+test('Blood keeps the released drips; outside platinum the trophy comes as soon as the art is covered', () => {
+  // The user rejected a redesign of it on sight (2026-12-13): the drips stay as released. Their Phase 3.5 brief
+  // (2026-12-18: "swap once the artwork is fully concealed ... remove unnecessary red hold") changed its timing
+  // only, and only outside platinum, which keeps the released reveal whole.
+  const columns = (text) => [...text.matchAll(/i:nth-child\((\d)\) \{\s*left: ([\d.-]+)%;\s*width: calc\(([\d.]+)% \+ 1px\)/g)].map((m) => m.slice(1).join(' '));
+  const backgrounds = (text) => [...text.matchAll(/background:([^;}]*)/g)].map(([, value]) => value.replace(/\s+/g, ' ').trim());
   for (const ms of [3000, 3600, 5000, 8000, 12000, 30000]) {
     const css = M.revealCss('blood', ms);
-    // The same motion as released; only a darker red is laid on top (the user's choice).
     const released = M.revealCss('blood', ms, true);
-    assert.ok(css.full.startsWith(released.full));
-    const paint = css.full.slice(released.full.length);
-    // That paint is the released one with a darker red in place of #9f0000: no shading, highlights or streaks
-    // (all rejected by the user on sight).
-    const rules = (text) => [...text.matchAll(/(\.ac-reveal-fx i(?:::before)?) \{\s*background:([^}]*)\}/g)].map((m) => m[1] + m[2].replace(/\s+/g, ' '));
-    const releasedPaint = rules(released.full).filter((rule) => !/nth-child/.test(rule));
-    assert.equal(releasedPaint.length, 0, 'released rules carry more than a background, so they are compared below');
-    for (const rule of rules(paint)) {
-      assert.ok(released.full.replace(/\s+/g, ' ').includes(rule.split(' ').slice(2).join(' ').replaceAll('#780000', '#9f0000').trim()), rule);
+    assert.deepEqual({...css, full: ''}, {...released, full: ''});
+    // The same eight columns in the same places, on one keyframe set.
+    assert.equal(columns(css.full).length, 8);
+    assert.deepEqual(columns(css.full), columns(released.full));
+    assert.equal([...css.full.matchAll(/@keyframes ac-blood-pour /g)].length, 1);
+    // The released paint with a darker red in place of #9f0000: no shading, highlights or streaks (all rejected
+    // by the user on sight).
+    const releasedPaint = new Set(backgrounds(released.full));
+    for (const paint of backgrounds(css.full)) {
+      assert.ok(releasedPaint.has(paint.replaceAll('#780000', '#9f0000')), paint);
     }
-    assert.equal(rules(paint).length, 2);
-    assert.doesNotMatch(paint, /animation|@keyframes|translate|opacity|var\(|nth-child/);
-    assert.deepEqual({...css, full: released.full}, released);
-    assert.match(css.full, /ac-blood-pour/);
-    const end = Math.max(...animations(css.full).map(([, duration, delay]) => duration + delay));
-    assert.ok(end <= ms - 300, `${ms}: ends at ${end}`);
+    assert.doesNotMatch(css.full, /#9f0000/);
+    // The trophy steps in as the red starts to clear; neither it nor the curtain is left filling at rest (a
+    // filling animation keeps a compositor layer, and the trophy over it was drawn soft).
+    const list = animations(css.full);
+    const [, covered] = list.find(([name]) => name === 'ac-fade-in');
+    const [, , clears] = list.find(([name]) => name === 'ac-fx-life');
+    assert.equal(clears, covered);
+    assert.match(css.full, /\.ac-trophy \{\s*animation: ac-fade-in \d+ms steps\(1, end\) backwards;/);
+    assert.match(css.full, /ac-tidy 1ms \d+ms forwards/);
+    // Every column's front has left the icon before the swap, and the whole thing fits the display time.
+    const pours = list.filter(([name]) => name === 'ac-blood-pour');
+    assert.equal(pours.length, 8);
+    assert.ok(Math.min(...pours.map(([, , delay]) => delay)) >= 1100, `${ms}: waits until entrance settles`);
+    assert.ok(Math.min(...pours.map(([, duration, delay]) => duration + delay)) < covered);
+    assert.ok(Math.max(...pours.map(([, , delay]) => delay)) < covered);
+    const end = Math.max(...list.map(([, duration, delay]) => duration + delay));
+    assert.ok(end <= ms - 300 + 1, `${ms}: ends at ${end}`);
+  }
+});
+
+test('Blood uses the visible icon height to determine when the curtain clears', () => {
+  const sizes = [24, 40, 48, 80];
+  const swaps = (ms, preserveHoth = false) => sizes.map((iconSize) => {
+    const css = M.revealCss('blood', ms, false, {iconSize, preserveHoth}).full;
+    const [, fade, covered] = animations(css).find(([name]) => name === 'ac-fx-life');
+    assert.equal(M.revealSettledMs('blood', ms, false, {iconSize, preserveHoth}), covered + fade);
+    return covered;
+  });
+  assert.deepEqual(swaps(6000), swaps(6000).sort((a, b) => a - b));
+  assert.equal(new Set(swaps(6000)).size, sizes.length);
+  assert.equal(new Set(swaps(3000, true)).size, 1);
+  assert.equal(animations(M.revealCss('blood', 3000, false, {preserveHoth: true}).full).find(([name]) => name === 'ac-blood-pour')[2], 675);
+});
+
+test('A finished reveal leaves nothing filling under the icon (outside platinum)', () => {
+  // Seen only in real playback (2026-12-18): Chrome keeps an element with a filling compositor animation as a
+  // layer, the trophy over it gets a layer of its own and is drawn resampled at Steam's 1.5x UI scale.
+  for (const style of ['spin', 'pixels', 'bullets', 'blood']) {
+    const css = M.revealCss(style, 6000).full;
+    assert.match(css, /@keyframes ac-tidy \{ to \{ visibility: hidden; \} \}/, style);
+    assert.match(css, /ac-tidy 1ms \d+ms forwards/, style);
+    const trophy = [...css.matchAll(/\.ac-reveal \.ac-trophy \{([^}]*)\}/g)].map(([, body]) => body).join(' ');
+    assert.doesNotMatch(trophy, /\b(forwards|both)\b/, `${style}: the trophy keeps a fill`);
+    assert.doesNotMatch(trophy, /backface-visibility|mask-image/, `${style}: the trophy keeps a layer or a mask at rest`);
+  }
+  // A platinum toast keeps the reveals it was signed off with.
+  for (const style of ['spin', 'pixels', 'bullets', 'blood']) {
+    assert.doesNotMatch(M.revealCss(style, 6000, true).full, /ac-tidy/, style);
+  }
+});
+
+test('A card that has arrived is not held by its entrance, and no exit waits with a plain scale above 1', () => {
+  // Real playback, 2026-12-18: a root exit with scale(1.03) waiting made Chrome draw the whole toast at 1.03 and
+  // show it shrunk (soft type until the exit); a Slide or Pop card left filling was shown half a pixel off at 1x, an
+  // Xbox One, Flip or Retro card in game (bottom anchor, half a pixel) resampled. Drop, Bounce and Fade measured clean.
+  for (const style of ['slide', 'pop', 'unfold', 'flip', 'retro']) {
+    const card = M.motionCss(style).full.match(new RegExp(`\\.ac-card \\{\\s*animation:([^;]*ac-in-${style} [^;]*);`));
+    assert.ok(card, style);
+    assert.doesNotMatch(card[1], /\b(forwards|both)\b/, style);
+  }
+  for (const style of ['pop', 'slide', 'fade', 'bounce', 'unfold', 'drop', 'flip', 'retro', false]) {
+    const css = M.motionCss(style).full;
+    for (const [, name] of css.matchAll(/animation: (ac-out[\w-]*) /g)) {
+      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n      \\}`));
+      if (!frames) continue;
+      // A transform that Chrome cannot composite (with a clip-path) or cannot size up (after a perspective) is fine.
+      if (/clip-path|perspective\(/.test(frames[1])) continue;
+      for (const [, scale] of frames[1].matchAll(/scale\(([\d.]+)/g)) {
+        assert.ok(Number(scale) <= 1, `${String(style)}: ${name} waits with scale(${scale})`);
+      }
+    }
   }
 });
 

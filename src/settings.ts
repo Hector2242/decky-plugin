@@ -52,6 +52,7 @@ const TROPHY_REVEALS = [
   'blood',
 ] as const;
 const TIER_GLOWS = ['off', 'subtle', 'classic', 'brilliant'] as const;
+const LABEL_BORDERS = ['off', 'outline', 'filled'] as const;
 const POSITIONS = [
   'top-left',
   'top-center',
@@ -88,6 +89,8 @@ interface PresetValues {
   accentColor: string;
   textColor: string;
   descColor: string;
+  labelBorder: (typeof LABEL_BORDERS)[number];
+  labelBorderColor: string;
   glowEnabled: boolean;
   glowIntensity: number;
   borderRadius: number;
@@ -98,6 +101,35 @@ interface PresetValues {
   decorativeElements: Decoration;
   entranceStyle: EntranceStyle;
   shineEnabled: boolean;
+}
+
+/** Room beside a custom text row for the scene’s main silhouette. */
+export function sceneInset(decoration: Decoration): number {
+  switch (decoration) {
+    case 'pixel-hoth':
+      return 84;
+    case 'pixel-halloween':
+      return 48;
+    case 'pixel-sakura':
+    case 'sparkles':
+    case 'none':
+      return 0;
+    case 'sky-day':
+    case 'sky-night':
+      return 36;
+    default:
+      return 30;
+  }
+}
+
+/** Custom rows can give back scene space when the icon is on the right. */
+export function partContentWidth(
+  width: number,
+  decoration: Decoration,
+): number {
+  const minimum =
+    decoration === 'pixel-hoth' ? 0 : Math.min(width, MIN_TEXT_WIDTH);
+  return Math.max(minimum, width - sceneInset(decoration));
 }
 
 /** A part of the card that Achievement Creation places. */
@@ -126,6 +158,7 @@ export interface PartLayout {
 export interface ToastLayout extends Record<LayoutPart, PartLayout> {
   /** False keeps the standard layout. */
   custom: boolean;
+  descriptionLines: 1 | 2;
   /** Card height in px, border included. */
   height: number;
 }
@@ -226,7 +259,9 @@ const BASE: PresetValues = {
   secondaryColor: '#0e6b0e',
   accentColor: '#52b043',
   textColor: '#ffffff',
-  descColor: '#a0d9a0',
+  descColor: '#e1ffdc',
+  labelBorder: 'off',
+  labelBorderColor: '#101820',
   glowEnabled: true,
   glowIntensity: 20,
   borderRadius: 12,
@@ -246,7 +281,7 @@ const SKY_DAY: PresetValues = {
   accentColor: '#ECCA2F',
   textColor: '#FFF8E7',
   descColor: '#FFF8E7',
-  glowIntensity: 15,
+  glowIntensity: 9,
   borderRadius: 14,
   decorativeElements: 'sky-day',
   entranceStyle: 'drop',
@@ -283,7 +318,7 @@ export const PRESETS: Record<Exclude<PresetName, 'custom'>, PresetValues> = {
     secondaryColor: '#0e1620',
     accentColor: '#66c0f4',
     textColor: '#c7d5e0',
-    descColor: '#8f98a0',
+    descColor: '#aebdc8',
     glowEnabled: false,
     glowIntensity: 10,
     borderRadius: 4,
@@ -297,7 +332,7 @@ export const PRESETS: Record<Exclude<PresetName, 'custom'>, PresetValues> = {
     primaryColor: '#e60012',
     secondaryColor: '#c20010',
     accentColor: '#ff4d4d',
-    descColor: '#ffcccc',
+    descColor: '#fff0f0',
     glowIntensity: 15,
     borderRadius: 16,
     entranceStyle: 'fade',
@@ -307,8 +342,8 @@ export const PRESETS: Record<Exclude<PresetName, 'custom'>, PresetValues> = {
     primaryColor: '#44330a',
     secondaryColor: '#2a1f06',
     accentColor: '#ffd700',
-    textColor: '#ffd700',
-    descColor: '#daa520',
+    textColor: '#fff1bf',
+    descColor: '#eec46b',
     glowIntensity: 25,
     borderRadius: 10,
     entranceStyle: 'pop',
@@ -319,7 +354,7 @@ export const PRESETS: Record<Exclude<PresetName, 'custom'>, PresetValues> = {
     secondaryColor: '#0a0118',
     accentColor: '#cc00ff',
     textColor: '#e0b0ff',
-    descColor: '#9966cc',
+    descColor: '#b38ade',
     glowIntensity: 30,
     borderRadius: 14,
     entranceStyle: 'bounce',
@@ -330,6 +365,7 @@ export const PRESETS: Record<Exclude<PresetName, 'custom'>, PresetValues> = {
   // so these are the band ends.
   'pixel-day': {
     ...SKY_DAY,
+    glowIntensity: 15,
     primaryColor: '#84c1ef',
     secondaryColor: '#3b86d1',
     borderRadius: 4,
@@ -416,6 +452,7 @@ export const SIZE_RANGE: Record<LayoutPart, [number, number]> = {
 export const DEFAULT_LAYOUT: ToastLayout = {
   custom: false,
   height: 84,
+  descriptionLines: 2,
   icon: {x: 12, y: 16, size: 48, show: true},
   badge: {x: 72, y: 10, size: 12, show: true},
   label: {x: 90, y: 10, size: 10, show: true},
@@ -435,13 +472,22 @@ export const DEFAULT_SETTINGS: ThemeSettings = {
   trophyReveal: 'spin',
   tierGlow: 'classic',
   iconTrace: true,
-  ignoreReducedMotion: true,
+  ignoreReducedMotion: false,
   screenshotOnUnlock: false,
   ...builtInLook('xbox'),
   userPresets: [],
 };
 
 type BuiltInPreset = Exclude<PresetName, 'custom'>;
+const PREVIOUS_LOOKS: Partial<Record<BuiltInPreset, Partial<PresetValues>[]>> =
+  {
+    'xbox': [{descColor: '#a0d9a0'}, {secondaryColor: '#054b0c'}],
+    'steam': [{descColor: '#8f98a0'}],
+    'nintendo': [{descColor: '#ffcccc'}, {secondaryColor: '#930d22'}],
+    'gold': [{textColor: '#ffd700', descColor: '#daa520'}],
+    'midnight': [{descColor: '#9966cc'}],
+    'sky-day': [{glowIntensity: 15}],
+  };
 
 /** A built-in preset's look: its theme with the standard parts. */
 function builtInLook(name: BuiltInPreset): PresetLook {
@@ -470,14 +516,15 @@ export interface PartBox {
 /**
  * Where a part of a custom layout is drawn. Text runs to the card's right
  * padding, or stops 8px short of an icon beside it on the right; the
- * description takes two lines.
+ * description uses its selected line count.
  */
 export function partBox(layout: ToastLayout, part: LayoutPart): PartBox {
   const {x, y, size} = layout[part];
   if (part === 'icon' || part === 'badge') {
     return {left: x, top: y, width: size, height: size};
   }
-  const height = lineHeight(part, size) * (part === 'desc' ? 2 : 1);
+  const height =
+    lineHeight(part, size) * (part === 'desc' ? layout.descriptionLines : 1);
   const icon = layout.icon;
   const iconBeside =
     icon.x > x && icon.y < y + height && icon.y + icon.size > y;
@@ -520,6 +567,12 @@ export const BANNER_STYLE_OPTIONS = [
   {data: 'gradient', label: 'Gradient'},
   {data: 'solid', label: 'Solid'},
   {data: 'glass', label: 'Glass (Blur)'},
+];
+
+export const LABEL_BORDER_OPTIONS = [
+  {data: 'off', label: 'Off'},
+  {data: 'outline', label: 'Outline'},
+  {data: 'filled', label: 'Filled'},
 ];
 
 /** A corner radius past half of any card's height: fully round ends. */
@@ -665,6 +718,7 @@ export function sanitizeLayout(raw: unknown): ToastLayout {
   const layout: ToastLayout = {
     ...DEFAULT_LAYOUT,
     custom: safeBoolean(input.custom, DEFAULT_LAYOUT.custom),
+    descriptionLines: input.descriptionLines === 1 ? 1 : 2,
     height,
   };
   for (const part of LAYOUT_PARTS) {
@@ -805,12 +859,24 @@ export function sanitizeSettings(
   const input = raw ?? {};
   const defaults = DEFAULT_SETTINGS;
   const userPresets = sanitizeUserPresets(input.userPresets);
-  const look = sanitizeLook(input);
+  let look = sanitizeLook(input);
   let preset: PresetName | UserPresetId = userPresets.some(
     (saved) => saved.id === input.preset,
   )
     ? (input.preset as UserPresetId)
     : safeChoice(input.preset, PRESET_NAMES, 'custom');
+  // Upgrade only unedited built-ins. Custom copies retain their exact colors.
+  if (isBuiltIn(preset) && PREVIOUS_LOOKS[preset]) {
+    const current = builtInLook(preset);
+    const saved = JSON.stringify(look);
+    if (
+      PREVIOUS_LOOKS[preset]?.some(
+        (previous) =>
+          saved === JSON.stringify(sanitizeLook({...current, ...previous})),
+      )
+    )
+      look = sanitizeLook(current);
+  }
   // A built-in preset always shows its own look; anything else is Custom.
   if (
     isBuiltIn(preset) &&
@@ -854,6 +920,15 @@ function sanitizeLook(
     accentColor: safeColor(input.accentColor, defaults.accentColor),
     textColor: safeColor(input.textColor, defaults.textColor),
     descColor: safeColor(input.descColor, defaults.descColor),
+    labelBorder: safeChoice(
+      input.labelBorder,
+      LABEL_BORDERS,
+      defaults.labelBorder,
+    ),
+    labelBorderColor: safeColor(
+      input.labelBorderColor,
+      defaults.labelBorderColor,
+    ),
     glowEnabled: safeBoolean(input.glowEnabled, defaults.glowEnabled),
     glowIntensity: clampNumber(
       input.glowIntensity,

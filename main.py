@@ -27,7 +27,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "secondaryColor": "#0e6b0e",
     "accentColor": "#52b043",
     "textColor": "#ffffff",
-    "descColor": "#a0d9a0",
+    "descColor": "#e1ffdc",
+    "labelBorder": "off",
+    "labelBorderColor": "#101820",
     "glowEnabled": True,
     "glowIntensity": 20,
     "borderRadius": 12,
@@ -44,10 +46,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "entranceStyle": "unfold",
     "shineEnabled": True,
     "position": "bottom-right",
-    "ignoreReducedMotion": True,
+    "ignoreReducedMotion": False,
     "layout": {
         "custom": False,
         "height": 84,
+        "descriptionLines": 2,
         "icon": _part(12, 16, 48),
         "badge": _part(72, 10, 12),
         "label": _part(90, 10, 10),
@@ -96,6 +99,7 @@ SCREENSHOT_REQUEST = [
 ]
 GAMESCOPE_SCREENSHOT = "/tmp/gamescope.png"
 SCREENSHOT_FOLDER = os.path.join("Pictures", "Achievement Screenshots")
+SCREENSHOT_REQUEST_SECONDS = 5.0
 SCREENSHOT_WAIT_SECONDS = 4.0
 SCREENSHOT_LOCK = asyncio.Lock()
 
@@ -253,7 +257,7 @@ class Plugin:
             decky.logger.warning("Not saving unknown or invalid settings")
         # What the settings leave out keeps its stored value: an older copy of the
         # frontend, which Decky can keep running after an update, doesn't know newer keys.
-        merged = _fill(DEFAULT_SETTINGS, {**_stored_settings(), **known})
+        merged = _fill(_stored_settings(), known)
         temp_file = f"{SETTINGS_FILE}.tmp"
         try:
             os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
@@ -323,8 +327,25 @@ class Plugin:
                     *SCREENSHOT_REQUEST, env=env,
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
                 )
-                _, error_output = await asyncio.wait_for(process.communicate(), 5)
-            except (OSError, asyncio.TimeoutError) as error:
+            except OSError as error:
+                decky.logger.error(f"Screenshot request failed: {error}")
+                return ""
+            communication = asyncio.create_task(process.communicate())
+            try:
+                _, error_output = await asyncio.wait_for(
+                    asyncio.shield(communication), SCREENSHOT_REQUEST_SECONDS
+                )
+            except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+                # Keep the lock until the process has exited and its pipes have
+                # been drained, so a stale request cannot overlap another shot.
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                await communication
+                if isinstance(error, asyncio.CancelledError):
+                    raise
+                decky.logger.error("Screenshot request timed out")
+                return ""
+            except OSError as error:
                 decky.logger.error(f"Screenshot request failed: {error}")
                 return ""
             if process.returncode != 0:
